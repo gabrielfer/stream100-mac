@@ -275,7 +275,8 @@ struct Inspector: View {
                     Text("To make the bar rise when you speak, allow Stream 100 to use the microphone in System Settings.").font(.caption).foregroundStyle(.secondary)
                     Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!) }
                 } else {
-                    Text(c.audio.micUsers.isEmpty ? "No app is using the microphone. The bar moves when an app uses it." : "This is the microphone in use now. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.secondary)
+                    Text(!c.audio.micActive ? "This is the Mac’s main microphone. The bar moves while an app is using a microphone." : "This is the Mac’s main microphone. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.secondary)
+                    if c.audio.micBluetooth { Text("This is a Bluetooth microphone. While any app listens to it, the headset switches to call mode and everything sounds worse. To avoid that, turn on “Never use a Bluetooth microphone” in Settings, or choose another one in System Settings > Sound > Input.").font(.caption).foregroundStyle(.secondary) }
                 }
             case .system where !c.audio.systemAdjustable: Text("macOS can’t change the volume of the current output (common with monitors).").font(.caption).foregroundStyle(.secondary)
             default: EmptyView()

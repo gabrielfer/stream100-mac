@@ -22,6 +22,22 @@ enum AudioSelfTest {
         if CommandLine.arguments.contains("--serie") { for i in list.indices { print(list[i].0); print("   " + series[i].map { String(format: "%.3f", $0) }.joined(separator: " ")) } }
         for i in list.indices { print(String(format: "pico %.4f  média %.4f  ", top[i], sum[i] / n) + list[i].0) }
     }
+    /// `--teste-chamada <segundos>`: abre o microfone do fone Bluetooth, para ver o que acontece quando ele entra e sai do modo de chamada.
+    static func call(_ seconds: Int) {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let bt = CA.hardware().first { CA.get($0, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBluetooth && (CA.uid($0) ?? "").hasSuffix(":input") }
+        guard let bt else { return print("nenhum microfone Bluetooth") }
+        var m: MicMeter? = MicMeter(device: bt); print("aberto: \(m != nil)"); sleep(UInt32(seconds)); m = nil; sleep(1); print("fechado")
+    }
+    /// `--teste-mudo <parte do nome>`: muta e desmuta um microfone que não é o principal e confere que o principal não muda.
+    @MainActor static func mute(_ name: String) {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let e = AudioEngine(volumes: [:], micStandards: Config.load().micStandards ?? [:]), all = CA.hardware()
+        print("principal: \(e.micName) | bluetooth \(e.micBluetooth) | em uso por \(e.micUsers.sorted()) | Discord usa: \(e.mic(usedBy: DiscordMute.bundleID).flatMap { CA.string($0, kAudioObjectPropertyName) } ?? "nenhum")")
+        guard let d = all.first(where: { (CA.string($0, kAudioObjectPropertyName) ?? "").contains(name) && $0 != e.mainMic }) else { return print("não achei outro microfone com esse nome") }
+        for m in [true, false] { e.mute(m, d); usleep(200_000); print("pedi mudo \(m): \(name) \(e.isMuted(d)) | principal \(e.isMuted(e.mainMic))") }
+        e.shutdown()
+    }
     /// `--teste-rota <app>`: controla só esse app, provoca falhas e mostra se o vigia religa o som.
     @MainActor static func route(_ id: String) {
         setvbuf(stdout, nil, _IOLBF, 0)

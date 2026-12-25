@@ -160,6 +160,8 @@ struct Settings: Codable, Hashable {
     var showMeters = true
     var buttonLabels: Bool?     // opcional: arquivos antigos não têm; sem valor = sem texto
     var showButtonLabels: Bool { get { buttonLabels ?? false } set { buttonLabels = newValue } }
+    var noBluetoothMic: Bool?   // opcional: arquivos antigos não têm; sem valor = o macOS decide
+    var avoidBluetoothMic: Bool { get { noBluetoothMic ?? false } set { noBluetoothMic = newValue } }
     var dimAfterMinutes = 10    // 0 = nunca
     var dimLevel = 15
     var offWhenLocked = true
@@ -179,6 +181,7 @@ struct Config: Codable, Hashable {
     var settings = Settings()
     var appVolumes: [String: AppVolume] = [:]
     var micStandards: [String: Double]?   // por microfone: o nível que vale 100% no knob (opcional: arquivos antigos não têm)
+    var wiredMics: [String]?              // microfones sem Bluetooth já usados, do mais recente ao mais antigo
 
     static func initial() -> Config {
         var page = Page(name: "Main")

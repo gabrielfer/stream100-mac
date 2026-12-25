@@ -20,18 +20,16 @@ enum CA {
         guard AudioObjectIsPropertySettable(id, &a, &can) == noErr, can.boolValue else { return false }
         return AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<T>.size), &v) == noErr
     }
-    static func processes() -> [AudioObjectID] {
-        var a = address(kAudioHardwarePropertyProcessObjectList), n: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &n) == noErr, n > 0 else { return [] }
+    private static func list(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var a = address(s, scope), n: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &n) == noErr, n > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(n) / 4)
-        return AudioObjectGetPropertyData(system, &a, 0, nil, &n, &ids) == noErr ? ids : []
+        return AudioObjectGetPropertyData(id, &a, 0, nil, &n, &ids) == noErr ? ids.filter { $0 != 0 } : []
     }
-    static func devices(_ process: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [AudioObjectID] {
-        var a = address(kAudioProcessPropertyDevices, scope), n: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(process, &a, 0, nil, &n) == noErr, n > 0 else { return [] }
-        var ids = [AudioObjectID](repeating: 0, count: Int(n) / 4)
-        return AudioObjectGetPropertyData(process, &a, 0, nil, &n, &ids) == noErr ? ids.filter { $0 != 0 } : []
-    }
+    static func processes() -> [AudioObjectID] { list(system, kAudioHardwarePropertyProcessObjectList) }
+    static func hardware() -> [AudioObjectID] { list(system, kAudioHardwarePropertyDevices) }
+    static func hasInput(_ device: AudioObjectID) -> Bool { !list(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).isEmpty }
+    static func devices(_ process: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [AudioObjectID] { list(process, kAudioProcessPropertyDevices, scope) }
     static func uid(_ id: AudioObjectID) -> String? { string(id, kAudioDevicePropertyDeviceUID) }
     static func string(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String? {
         var a = address(s), n = UInt32(MemoryLayout<CFString?>.size), v: Unmanaged<CFString>?
@@ -148,8 +146,9 @@ final class Route {
 
 /// Anota só as falhas de som, para dar para saber depois o que houve. Fica na pasta da configuração.
 enum SoundLog {
+    private static let clock = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; return f }()
     static func add(_ s: String) {
-        let f = Config.folder.appendingPathComponent("sound.log"), line = Date().formatted(.iso8601.timeZone(separator: .omitted)) + "  " + s + "\n"
+        let f = Config.folder.appendingPathComponent("sound.log"), line = clock.string(from: Date()) + "  " + s + "\n"
         if argument("--teste-rota") != nil { print("   >> " + s) }
         var old = (try? Data(contentsOf: f)) ?? Data(); if old.count > 100_000 { old = Data(old.suffix(50_000)) }
         try? (old + Data(line.utf8)).write(to: f)
@@ -198,8 +197,11 @@ final class AudioEngine: ObservableObject {
     @Published private(set) var systemAdjustable = false
     @Published private(set) var micVolume = 0.0
     @Published private(set) var micMuted = false
-    /// Microfone que o knob controla: o que um app está usando agora (o Discord tem preferência) ou, sem uso, o padrão do Mac.
+    /// Microfone que o knob controla: sempre o principal do Mac.
     @Published private(set) var micName = ""
+    @Published private(set) var micBluetooth = false
+    /// Algum programa está ouvindo um microfone, então dá para medir a voz (o Mac já mostra o aviso laranja de qualquer jeito).
+    @Published private(set) var micActive = false
     @Published private(set) var micUsers: Set<String> = []
     @Published private(set) var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
     var onChange: (() -> Void)?
@@ -221,8 +223,13 @@ final class AudioEngine: ObservableObject {
     private let responsible: (@convention(c) (pid_t) -> pid_t)? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         .map { unsafeBitCast($0, to: (@convention(c) (pid_t) -> pid_t).self) }
 
-    init(volumes: [String: AppVolume], micStandards: [String: Double]) {
-        self.volumes = volumes; self.micStandards = micStandards
+    /// Microfones sem Bluetooth que já foram o principal, do mais recente ao mais antigo.
+    private(set) var wiredMics: [String]
+    /// Nunca deixa um microfone Bluetooth como principal: abri-lo põe o fone em modo de chamada e piora todo o som.
+    var avoidBluetoothMic = false { didSet { if avoidBluetoothMic != oldValue { refusals = []; checkMic() } } }
+    private var refusals: [Date] = []
+    init(volumes: [String: AppVolume], micStandards: [String: Double], wiredMics: [String] = [], avoidBluetoothMic: Bool = false) {
+        self.volumes = volumes; self.micStandards = micStandards; self.wiredMics = wiredMics; self.avoidBluetoothMic = avoidBluetoothMic
         for s in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
             _ = CA.listen(CA.system, s) { [weak self] in MainActor.assumeIsolated { self?.devicesChanged() } }
         }
@@ -236,11 +243,32 @@ final class AudioEngine: ObservableObject {
 
     // Dispositivos padrão
     private func devicesChanged() {
-        findMic(); watchDevices(); rebuild()
+        findMic(); watchDevices()
+        if output != routedOutput { rebuild() }   // trocar só o microfone não mexe no som que está tocando
     }
-    /// Procura o microfone em uso por outro programa. Devolve true se ele mudou.
-    @discardableResult private func findMic() -> Bool {
-        let standard: AudioObjectID = CA.get(CA.system, kAudioHardwarePropertyDefaultInputDevice, 0) ?? 0
+    private var routedOutput: AudioObjectID?
+    private static func transport(_ d: AudioObjectID) -> UInt32 { CA.get(d, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0 }
+    private static func isBluetooth(_ d: AudioObjectID) -> Bool { [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(transport(d)) }
+    /// O microfone para onde voltar: o último usado que ainda está ligado, outro externo ou o do Mac.
+    private func wiredMic() -> AudioObjectID? {
+        let mics = CA.hardware().filter { !Self.isBluetooth($0) && CA.hasInput($0) }
+        for uid in wiredMics { if let m = mics.first(where: { CA.uid($0) == uid }) { return m } }
+        let outside = [kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypePCI]
+        return mics.first { outside.contains(Self.transport($0)) } ?? mics.first { Self.transport($0) == kAudioDeviceTransportTypeBuiltIn }
+    }
+    /// Devolve true se o microfone foi recusado e a troca já foi pedida ao macOS.
+    private func refuse(_ device: AudioObjectID) -> Bool {
+        guard avoidBluetoothMic, Self.isBluetooth(device) else { return false }
+        let now = Date(); refusals.removeAll { now.timeIntervalSince($0) > 30 }
+        if let last = refusals.last, now.timeIntervalSince(last) < 0.5 { return true }   // a troca leva um instante
+        guard refusals.count < 8, let other = wiredMic() else { return false }   // outro programa insistindo: não briga sem parar
+        refusals.append(now)
+        let ok = CA.set(CA.system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, other)
+        SoundLog.add("\(CA.string(device, kAudioObjectPropertyName) ?? "Bluetooth") microphone became the main one, " + (ok ? "back to" : "could not go back to") + " \(CA.string(other, kAudioObjectPropertyName) ?? "?")")
+        return ok
+    }
+    /// Outros programas que estão usando um microfone agora, e qual.
+    private func listeners() -> [(id: String, device: AudioObjectID)] {
         let me = getpid()
         var users: [(id: String, device: AudioObjectID)] = []
         for o in CA.processes() where CA.get(o, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1 {
@@ -250,8 +278,14 @@ final class AudioEngine: ObservableObject {
             let id = (NSRunningApplication(processIdentifier: owner) ?? NSRunningApplication(processIdentifier: pid))?.bundleIdentifier ?? "pid \(pid)"
             for d in CA.devices(o, kAudioObjectPropertyScopeInput) { users.append((id, d)) }
         }
-        let device = users.first { $0.id == DiscordMute.bundleID }?.device ?? (users.contains { $0.device == standard } ? standard : users.first?.device ?? standard)
-        let using = Set(users.filter { $0.device == device }.map(\.id))
+        return users
+    }
+    func mic(usedBy id: String) -> AudioObjectID? { listeners().first { $0.id == id }?.device }
+    /// Segue o microfone principal do Mac. Devolve true se ele mudou.
+    @discardableResult private func findMic() -> Bool {
+        let main: AudioObjectID = CA.get(CA.system, kAudioHardwarePropertyDefaultInputDevice, 0) ?? 0
+        let device = refuse(main) ? wiredMic() ?? main : main
+        let all = listeners(), using = Set(all.filter { $0.device == device }.map(\.id))
         if using != micUsers { micUsers = using }
         let changed = device != input
         if changed {
@@ -261,6 +295,9 @@ final class AudioEngine: ObservableObject {
             if let v = micRaw, v > micFull + 0.005 { CA.set(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeInput, Float(micFull)) }
         }
         let name = CA.string(device, kAudioObjectPropertyName) ?? ""; if name != micName { micName = name }
+        let wireless = Self.isBluetooth(device); if wireless != micBluetooth { micBluetooth = wireless }
+        let active = !using.isEmpty || !wireless && !all.isEmpty; if active != micActive { micActive = active }
+        if changed, !wireless, let uid = CA.uid(device), wiredMics.first != uid { wiredMics = Array(([uid] + wiredMics.filter { $0 != uid }).prefix(5)) }
         updateMicMeter()
         return changed
     }
@@ -287,9 +324,9 @@ final class AudioEngine: ObservableObject {
         let s = AVCaptureDevice.authorizationStatus(for: .audio); if s != micAccess { micAccess = s }
         if findMic() { watchDevices() }
     }
-    /// Só escuta enquanto outro programa já usa o microfone: abrir o de um fone Bluetooth piora o som dele.
+    /// Só escuta enquanto outro programa usa um microfone. O de um fone Bluetooth, só se for ele mesmo: abri-lo piora o som.
     private func updateMicMeter() {
-        guard wantMicMeter, !micUsers.isEmpty, input != 0 else { micMeter = nil; return }
+        guard wantMicMeter, micActive, input != 0 else { micMeter = nil; return }
         if micAccess == .notDetermined, !askedMic { requestMic() }
         guard micAccess == .authorized else { micMeter = nil; return }
         if micMeter?.device != input { micMeter = nil; micMeter = MicMeter(device: input) }
@@ -308,8 +345,22 @@ final class AudioEngine: ObservableObject {
                 removeDevice.append(CA.listen(d, p, sc) { [weak self] in MainActor.assumeIsolated { self?.readDevices() } })
             }
         }
+        // Um fone Bluetooth muda de taxa ao entrar ou sair do modo de chamada, e as rotas abertas param.
+        outputRate = CA.get(output, kAudioDevicePropertyNominalSampleRate, Double(0)) ?? 0
+        removeDevice.append(CA.listen(output, kAudioDevicePropertyNominalSampleRate) { [weak self] in MainActor.assumeIsolated { self?.rateChanged() } })
         hold = [:]; waiting = [:]
         readDevices()
+    }
+    private var outputRate = 0.0, rateChanges = 0
+    private func rateChanged() {
+        rateChanges += 1; let mine = rateChanges
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in   // chegam vários avisos por troca: espera o fone estabilizar
+            guard let self, mine == rateChanges else { return }
+            let now = CA.get(output, kAudioDevicePropertyNominalSampleRate, Double(0)) ?? 0
+            guard now > 0, now != outputRate else { return }
+            SoundLog.add("output changed from \(Int(outputRate)) to \(Int(now)) Hz, reconnecting")
+            outputRate = now; failures = [:]; rebuild()
+        }
     }
     private func readDevices() {
         let vol = kAudioHardwareServiceDeviceProperty_VirtualMainVolume, o = kAudioObjectPropertyScopeOutput, i = kAudioObjectPropertyScopeInput
@@ -353,13 +404,16 @@ final class AudioEngine: ObservableObject {
             DispatchQueue.main.async { self?.drain(scope) }
         }
     }
-    func setMic(muted: Bool) {
+    var mainMic: AudioObjectID { input }
+    func setMic(muted: Bool) { mute(muted, input) }
+    func isMuted(_ mic: AudioObjectID) -> Bool { micRestores[mic] != nil || CA.get(mic, kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput, UInt32(0)) == 1 }
+    func mute(_ muted: Bool, _ mic: AudioObjectID) {
         let sc = kAudioObjectPropertyScopeInput
-        if !CA.set(input, kAudioDevicePropertyMute, sc, UInt32(muted ? 1 : 0)) {
+        if !CA.set(mic, kAudioDevicePropertyMute, sc, UInt32(muted ? 1 : 0)) {
             // Sem mudo por hardware: zera o ganho e devolve depois.
             let vol = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
-            if muted, micRestore == nil { micRestore = Float(micVolume * micFull); CA.set(input, vol, sc, Float(0)) }
-            else if !muted, let r = micRestore { micRestore = nil; CA.set(input, vol, sc, r) }
+            if muted, micRestores[mic] == nil { micRestores[mic] = mic == input ? Float(micVolume * micFull) : CA.get(mic, vol, sc, Float(0)) ?? 1; CA.set(mic, vol, sc, Float(0)) }
+            else if !muted, let r = micRestores[mic] { micRestores[mic] = nil; CA.set(mic, vol, sc, r) }
         }
         readDevices()
     }
@@ -409,7 +463,7 @@ final class AudioEngine: ObservableObject {
         if list != apps { apps = list }
         updateRoutes(); onChange?()
     }
-    private func rebuild() { routes = [:]; systemRoute = nil; refreshApps() }
+    private func rebuild() { routedOutput = output; routes = [:]; systemRoute = nil; stopAt = [:]; refreshApps() }
     private func updateRoutes() {
         guard permission, !outputUID.isEmpty else { routes = [:]; systemRoute = nil; return }
         let byID = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
@@ -418,7 +472,7 @@ final class AudioEngine: ObservableObject {
         let anyPlaying = apps.contains { $0.playing }
         if wantSystemMeter {
             if systemRoute == nil { systemRoute = Route(objects: [], global: true, mix: false, outputUID: outputUID, gain: 1) }
-            anyPlaying ? systemRoute?.start() : systemRoute?.stop()
+            if anyPlaying { stopAt[""] = nil; systemRoute?.start() } else { stopSoon("", systemRoute) }
         } else { systemRoute = nil }
     }
     private func needsRoute(_ id: String) -> Bool { wanted.contains(id) || effectiveGain(id) != 1 }
@@ -430,13 +484,20 @@ final class AudioEngine: ObservableObject {
             routes[a.id] = Route(objects: a.objects, mix: mix, outputUID: outputUID, gain: g)
         }
         routes[a.id]?.gain = g
-        a.playing ? routes[a.id]?.start() : routes[a.id]?.stop()
+        if a.playing { stopAt[a.id] = nil; routes[a.id]?.start() } else { stopSoon(a.id, routes[a.id]) }
+    }
+    // Ligar e desligar a saída a cada pausa derruba o canal de um fone Bluetooth: só desliga depois de 5 s parado.
+    private var stopAt: [String: Date] = [:]
+    private func stopSoon(_ id: String, _ r: Route?) { if r?.running == true, stopAt[id] == nil { stopAt[id] = Date().addingTimeInterval(5) } }
+    private func stopIdle() {
+        for (id, t) in stopAt where t <= Date() { stopAt[id] = nil; id.isEmpty ? systemRoute?.stop() : routes[id]?.stop() }
     }
     // MARK: vigia
     private var failures: [String: (count: Int, next: Date)] = [:]
     /// A cada segundo: confere se o som de cada app controlado está mesmo passando e religa o que parou.
     func watch() {
         guard permission else { return }
+        stopIdle()
         let current: AudioObjectID = CA.get(CA.system, kAudioHardwarePropertyDefaultOutputDevice, 0) ?? 0
         if current != output || (CA.uid(current) ?? "") != outputUID { SoundLog.add("output changed without notice"); return devicesChanged() }
         for a in apps where needsRoute(a.id) {
@@ -452,11 +513,18 @@ final class AudioEngine: ObservableObject {
             }
             if let w = wait, w.next > Date() { continue }
             let n = (wait?.count ?? 0) + 1
-            failures[a.id] = (n, Date().addingTimeInterval(min(10, 2.5 * Double(n))))
+            failures[a.id] = (n, Date().addingTimeInterval([4, 10, 30, 60][min(n, 4) - 1]))   // insistir demais atrapalha um fone Bluetooth
             if n <= 3 || n % 20 == 0 { SoundLog.add("\(a.name): \(problem), restarting (\(n))") }
             routes[a.id] = nil; route(a)
         }
-        if let s = systemRoute, apps.contains(where: \.playing), !s.running || s.stalledFor() > 5 { systemRoute = nil; updateRoutes() }
+        if let s = systemRoute, apps.contains(where: \.playing) {
+            if s.running, s.stalledFor() < 1.5 { failures[""] = nil }
+            else if !s.running || s.stalledFor() > 5, (failures[""]?.next ?? .distantPast) <= Date() {
+                let n = (failures[""]?.count ?? 0) + 1
+                failures[""] = (n, Date().addingTimeInterval([4, 10, 30, 60][min(n, 4) - 1]))
+                systemRoute = nil; updateRoutes()
+            }
+        }
     }
     func breakForTest(_ id: String, _ how: String) {
         switch how { case "travar": routes[id]?.breakForTest(); case "desligar": routes[id]?.stop(); default: routes[id] = nil }

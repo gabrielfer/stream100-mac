@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Main {
     static func main() { let a = CommandLine.arguments
-        if a.contains("--teste-audio") { AudioSelfTest.run() } else if let id = argument("--teste-rota") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if a.contains("--medir") { AudioSelfTest.meter() } else if let m = argument("--teste-discord") { DiscordMute.selfTest(press: m == "apertar") } else { Stream100App.main() } }
+        if a.contains("--teste-audio") { AudioSelfTest.run() } else if let id = argument("--teste-rota") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--teste-chamada") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--teste-mudo") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--medir") { AudioSelfTest.meter() } else if let m = argument("--teste-discord") { DiscordMute.selfTest(press: m == "apertar") } else { Stream100App.main() } }
 }
 struct Stream100App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -69,6 +69,10 @@ struct SettingsView: View {
                 }
                 Section("Knobs") {
                     Picker("Sensitivity", selection: $c.config.settings.step) { Text("Fine").tag(1.0); Text("Normal").tag(2.0); Text("Fast").tag(4.0) }
+                }
+                Section("Microphone") {
+                    Toggle("Never use a Bluetooth microphone", isOn: $c.config.settings.avoidBluetoothMic)
+                    Text("macOS picks a headset’s microphone when it connects, and all sound gets worse while an app listens to it. With this on, Stream 100 goes back to the last microphone you used, or to another external or built-in one.").font(.caption).foregroundStyle(.secondary)
                 }
                 let changed = c.audio.volumes.filter { $0.value != AppVolume() }.sorted { $0.key < $1.key }
                 if !changed.isEmpty {

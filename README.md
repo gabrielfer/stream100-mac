@@ -11,7 +11,7 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 - **Knobs:** system volume, microphone, one or more apps, the app in front, all other apps, or an OBS source. Press a knob to mute it.
 - **Buttons:** mute (microphone, one channel, system, everything), mute yourself on Discord, hold to mute, hold to talk, solo a channel, play/pause and tracks, pages and profiles, keyboard shortcuts, open an app, file or website, turn off the screen, and OBS actions.
 - **Screen:** icons, names, volume and live sound level for each knob, with your own colors, icons and background.
-- **Microphone bar:** rises and turns the icon green when you speak, so you can see your voice is going out.
+- **Microphone bar:** follows the Mac's main microphone. While any app is using a microphone, the bar rises and the icon turns green when you speak, even if you are muted on Discord.
 - **Pages and profiles:** as many layouts as you want.
 - **Brightness:** saved, and applied every time the app or the device starts.
 
@@ -53,7 +53,8 @@ The app has no analytics and no account. Sound is processed in memory and never 
 ## Known limits
 
 - **Less tested:** OBS, keyboard shortcuts, sleep and wake.
-- **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the Mac microphone, because it can't confirm the result.
+- **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the microphone Discord is using, because it can't confirm the result.
+- **Bluetooth headsets:** if the headset's own microphone is the Mac's main one, macOS switches it to call mode whenever an app listens to it, and all sound gets worse or cuts for a moment. macOS also picks that microphone by itself every time the headset connects. Turn on **Settings > Never use a Bluetooth microphone** and Stream 100 goes back to the last microphone you used.
 - **Volume above 100%** is not available for apps.
 - **Not included** from the Windows software: Spotify, Twitch, Streamlabs, Philips Hue, Discord member volumes, voice effects and crossfader.
 - When the app closes, every app goes back to its own full volume.
