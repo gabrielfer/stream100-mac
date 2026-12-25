@@ -1,9 +1,9 @@
 import AppKit
 import Stream100Kit
 
-// Uso: s100test [segundos] [fundo]
+// Usage: s100test [seconds] [background]
 let secs = CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 30
-let withBackground = CommandLine.arguments.contains("fundo")
+let withBackground = CommandLine.arguments.contains("background")
 setvbuf(stdout, nil, _IOLBF, 0)
 let device = Device()
 var volumes = [0.25, 0.5, 0.75, 1.0]
@@ -27,14 +27,14 @@ func paint() {
     }
     device.send((0..<4).flatMap { Panel.meterColor($0, stops: [colors[$0], colors[$0]]) + Panel.volume($0, volumes[$0], muted: false) + Panel.led($0, 1) })
     let icons = [["speaker.wave.3.fill", "music.note", "mic.fill", "gamecontroller.fill"], ["playpause.fill", "forward.fill", "mic.slash.fill", "star.fill"]]
-    let labels = [["Sistema", "Música", "Microfone", "Jogo"], ["Botão 1", "Botão 2", "Botão 3", "Botão 4"]]
+    let labels = [["System", "Music", "Microphone", "Game"], ["Button 1", "Button 2", "Button 3", "Button 4"]]
     for row in 0..<2 { for s in 0..<4 {
         device.send(Panel.icon(row: row, slot: s, symbol(icons[row][s], .white)))
         device.send(Panel.label(row: row, slot: s, labels[row][s]))
     } }
 }
-device.onConnection = { on in print(on ? "conectado" : "desconectado"); if on { paint() } }
-device.onRepaint = { print("buraco no envio: repintando"); paint() }
+device.onConnection = { on in print(on ? "connected" : "disconnected"); if on { paint() } }
+device.onRepaint = { print("gap while sending: repainting"); paint() }
 device.onEvent = { e in
     print(e)
     if case let .turn(k, n) = e {
@@ -48,11 +48,11 @@ let t0 = Date()
 while Date().timeIntervalSince(t0) < secs {
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     let t = Date().timeIntervalSince(t0)
-    if device.pending == 0 {   // barras de áudio animadas
+    if device.pending == 0 {   // animated level bars
         device.send((0..<4).flatMap { k -> [UInt8] in let v = 0.5 + 0.45 * sin(t * 3 + Double(k)); return Panel.level(k, v, v * 0.9, v, v) })
     }
-    if t - last > 5 { last = t; let s = device.stats; print(String(format: "t=%.0fs enviados=%llu ok=%llu falhas=%llu buracos=%llu erro=0x%08x fila=%d", t, s.sent, s.completed, s.failed, s.gaps, UInt32(bitPattern: s.last_error), device.pending)) }
+    if t - last > 5 { last = t; let s = device.stats; print(String(format: "t=%.0fs sent=%llu ok=%llu failed=%llu gaps=%llu error=0x%08x queue=%d", t, s.sent, s.completed, s.failed, s.gaps, UInt32(bitPattern: s.last_error), device.pending)) }
 }
 let s = device.stats
-print("fim: enviados=\(s.sent) ok=\(s.completed) falhas=\(s.failed)")
+print("done: sent=\(s.sent) ok=\(s.completed) failed=\(s.failed)")
 device.stop()

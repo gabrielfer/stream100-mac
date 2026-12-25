@@ -1,7 +1,7 @@
 import AppKit
 
-/// Comandos da tela do Stream 100 (480×272). Os elementos nativos têm posição fixa no firmware:
-/// linha 0 = knobs, linha 1 = botões; 4 colunas.
+/// Screen commands for the Stream 100 (480×272). The native elements have fixed positions in the firmware:
+/// row 0 = knobs, row 1 = buttons; 4 columns.
 public enum Panel {
     public static let width = 480, height = 272
 
@@ -10,7 +10,7 @@ public enum Panel {
         UInt16((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3))
     }
 
-    /// Mensagens que acordam o painel depois de conectar.
+    /// Messages that wake the panel after connecting.
     public static func wake(brightness: Int, meterStyle: Int = 4) -> [[UInt8]] {
         var reset: [UInt8] = [0x14, 0x12, 0, 0, 0, 0]
         for c in 0..<4 { reset += [0x30, UInt8(c), 0] }
@@ -24,17 +24,17 @@ public enum Panel {
         }
         var out: [[UInt8]] = [
             [0x10, 0x01, 0x0a, 0, 0, 0, 0xf4, 0x65, 0x36, 0x20, 0x51, 0x01] + [UInt8](repeating: 0, count: 12) + [0x11, 0],
-            reset, self.brightness(brightness), [0x14], [0x14], [0x14],   // brilho logo no começo, para não acender forte
+            reset, self.brightness(brightness), [0x14], [0x14], [0x14],   // brightness first, so it does not light up at full power
         ]
-        out += [[UInt8]](repeating: [0x00], count: 24)   // deixa o painel estabilizar
+        out += [[UInt8]](repeating: [0x00], count: 24)   // lets the panel settle
         out.append(layout() + meters(style: meterStyle))
         out.append(self.brightness(brightness))
         return out
     }
     public static func brightness(_ v: Int) -> [UInt8] { [0x31, 1, 0, UInt8(max(0, min(100, v)))] }
     public static func led(_ button: Int, _ state: Int) -> [UInt8] { [0x30, UInt8(button), UInt8(state)] }
-    /// `custom`: usa o fundo enviado por nós em vez do fundo de fábrica.
-    /// `lines`: cor (ARGB) dos separadores dos botões, sem a linha colorida do meio (estilo 1). Sem ela, o estilo 4, de fábrica.
+    /// `custom`: uses the background we send instead of the factory one.
+    /// `lines`: color (ARGB) of the button separators, without the colored line in the middle (style 1). Without it, the factory style 4.
     public static func layout(custom: Bool = false, lines: UInt32? = nil) -> [UInt8] {
         let c = lines ?? 0xffffffff
         return [0x38, 0, custom ? 0xff : 0] + [UInt8](repeating: 0xff, count: 8) + [lines == nil ? 4 : 1] + (0..<4).map { UInt8(c >> ($0 * 8) & 0xff) }
@@ -43,7 +43,7 @@ public enum Panel {
         let companion: UInt8 = style == 2 ? 2 : 1
         return [0x32, 0] + (0..<4).flatMap { _ in [0x80 | UInt8(style), companion, 7, 7, 0, 0x64] }
     }
-    /// Cor das barras de um canal; `stops` vai de baixo para cima (até 16).
+    /// Bar colors of one channel; `stops` goes from bottom to top (up to 16).
     public static func meterColor(_ ch: Int, stops: [UInt16], clip: UInt16 = 0xf800, cap: UInt16 = 0xffff, back: UInt16 = 0x2104) -> [UInt8] {
         let s = Array(stops.prefix(16))
         return [0x34, UInt8(ch)] + le(back) + le(clip) + le(cap) + [UInt8(s.count)] + s.flatMap(le)
@@ -53,14 +53,14 @@ public enum Panel {
         let raw = le(UInt16(max(0, min(1, v)) * 65535)), grey: UInt8 = muted ? 0x60 : 0
         return [0x41, grey | UInt8(ch)] + raw + raw + [0x41, 0x80 | grey | UInt8(ch)] + raw + raw
     }
-    /// Níveis 0...1 (atual e pico, esquerda e direita).
+    /// Levels 0...1 (current and peak, left and right).
     public static func level(_ ch: Int, _ l: Double, _ r: Double, _ pl: Double, _ pr: Double) -> [UInt8] {
         let q = { (x: Double) in UInt8(max(0, min(1, x)) * 0x73) }
         let v = [q(l), q(r), max(q(l), q(pl)), max(q(r), q(pr))]
         return [0x40, UInt8(ch)] + v + [0x40, 0x80 | UInt8(ch)] + v
     }
 
-    // ---- imagens ----
+    // ---- images ----
     public static func icon(row: Int, slot: Int, _ image: CGImage?) -> [UInt8] {
         element(0x35, row, slot, image, 32, 32)
     }
@@ -70,9 +70,9 @@ public enum Panel {
         return element(0x36, row, slot, textMask(text).map { pixel(rgb[0], rgb[1], rgb[2], alpha: Double($0) / 255) }, 110)
     }
 
-    private static var glyphCache: [String: [UInt8]] = [:]   // só usado na thread principal
-    /// Texto 110×16 alinhado aos pixels: cada letra ocupa um número inteiro de pixels e usa o
-    /// deslocamento (e um leve ajuste de largura) que deixa as hastes mais nítidas.
+    private static var glyphCache: [String: [UInt8]] = [:]   // only used on the main thread
+    /// 110×16 text aligned to the pixels: each letter takes a whole number of pixels and uses the
+    /// offset (and a slight width change) that makes its stems the sharpest.
     static func textMask(_ text: String) -> [UInt8] {
         let w = 110, h = 16, cell = 32, pad = 8, base = 4.0
         func font(_ name: String) -> CTFont { (NSFont(name: name, size: 12.85) ?? .systemFont(ofSize: 13, weight: .semibold)) as CTFont }
@@ -87,7 +87,7 @@ public enum Panel {
             }
         }
         func width(_ g: [(CTFont, CGGlyph, Double)]) -> Int { g.reduce(0) { $0 + Int($1.2.rounded()) } }
-        // Negrito; se não couber, a versão normal, mais estreita; se ainda não couber, reticências.
+        // Bold; if it does not fit, the narrower regular version; if that does not fit either, an ellipsis.
         var run = glyphs(text, font("Tahoma-Bold"))
         if width(run) > w { run = glyphs(text, font("Tahoma")) }
         var cut = text
@@ -109,7 +109,7 @@ public enum Panel {
                     c.translateBy(x: Double(pad) + Double(k) / 8 + adv * (1 - sx) / 2, y: base); c.scaleBy(x: sx, y: 1)
                     var gl = g, o = CGPoint.zero; CTFontDrawGlyphs(f, &gl, &o, 1, c)
                 }
-                // Nitidez: quanto mais perto de tudo-ou-nada, melhor.
+                // Sharpness: the closer to all-or-nothing, the better.
                 var sum = 0.0, sq = 0.0; for v in buf where v > 0 { let d = Double(v); sum += d; sq += d * d }
                 let score = sq / max(sum, 1) - abs(Double(k)) * 0.4 - abs(sx - 1) * 60
                 if score > top { top = score; best = buf }
@@ -124,7 +124,7 @@ public enum Panel {
         return out
     }
 
-    /// Pixel de 20 bits: 4 de alfa + RGB565 já multiplicado pelo alfa, como o painel espera.
+    /// 20-bit pixel: 4 of alpha + RGB565 already multiplied by the alpha, as the panel expects.
     static func pixel(_ r: Double, _ g: Double, _ b: Double, alpha: Double) -> UInt32 {
         let nib = Int((alpha * 15).rounded()); guard nib > 0 else { return 0 }
         let k = Double(nib) / 15
@@ -138,7 +138,7 @@ public enum Panel {
             return pixel(c[0], c[1], c[2], alpha: a / 255)
         }, w)
     }
-    /// RLE por linha: byte = repetição<<4 | alfa (0 = transparente, sem cor), depois a cor RGB565.
+    /// RLE per line: byte = repeat<<4 | alpha (0 = transparent, no color), then the RGB565 color.
     static func element(_ op: UInt8, _ row: Int, _ slot: Int, _ px: [UInt32], _ w: Int) -> [UInt8] {
         var rle: [UInt8] = []
         for y in 0..<px.count / w {
@@ -158,7 +158,7 @@ public enum Panel {
         return [op, UInt8(row), UInt8(slot)] + le(UInt16(rle.count)) + rle
     }
 
-    /// Desfaz `element`, para conferir o que o aparelho recebe. Devolve pixels de 20 bits.
+    /// Undoes `element`, to check what the device receives. Returns 20-bit pixels.
     public static func decode(_ e: [UInt8], width w: Int) -> [UInt32] {
         var out: [UInt32] = [], k = 5
         while k < e.count {
@@ -196,14 +196,14 @@ public enum Panel {
         return (0..<w * h).map { rgb565(Int(buf[$0 * 4]), Int(buf[$0 * 4 + 1]), Int(buf[$0 * 4 + 2])) }
     }
 
-    // Cada bloco é uma subamostra 60×68 entrelaçada do quadro inteiro (ordem do firmware).
+    // Each block is an interleaved 60×68 subsample of the whole picture (firmware order).
     static let phase: [(Int, Int)] = [
         (0, 0), (4, 0), (0, 2), (4, 2), (2, 0), (6, 0), (2, 2), (6, 2),
         (0, 1), (2, 1), (4, 1), (6, 1), (0, 3), (2, 3), (4, 3), (6, 3),
         (1, 0), (3, 0), (5, 0), (7, 0), (1, 2), (3, 2), (5, 2), (7, 2),
         (1, 1), (3, 1), (5, 1), (7, 1), (1, 3), (3, 3), (5, 3), (7, 3),
     ]
-    /// Fundo de tela inteira: 32 mensagens; a primeira leva o layout e a paleta de 256 cores.
+    /// Full-screen background: 32 messages; the first one carries the layout and the 256-color palette.
     public static func background(_ image: CGImage?, lines: UInt32? = nil) -> [[UInt8]] {
         let px = pixels(image, width, height, .black)
         let (palette, map) = quantize(px)
@@ -216,7 +216,7 @@ public enum Panel {
             return m
         }
     }
-    /// Corte mediano para no máximo 256 cores RGB565.
+    /// Median cut to at most 256 RGB565 colors.
     static func quantize(_ px: [UInt16]) -> ([UInt16], [UInt16: UInt8]) {
         var count: [UInt16: Int] = [:]
         for p in px { count[p, default: 0] += 1 }

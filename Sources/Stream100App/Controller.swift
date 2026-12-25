@@ -4,10 +4,10 @@ import Combine
 import Stream100Kit
 import SwiftUI
 
-/// Níveis de som, separados do Controller para não redesenhar a janela toda 20×/s.
+/// Sound levels, kept apart from the Controller so the whole window is not redrawn 20×/s.
 @MainActor final class Meters: ObservableObject { @Published fileprivate(set) var levels = [Double](repeating: 0, count: 4); @Published fileprivate(set) var speaking = false }
 
-/// Liga tudo: aparelho, configuração, áudio, OBS e tela.
+/// Connects everything: device, settings, audio, OBS and screen.
 @MainActor
 final class Controller: ObservableObject {
     static let shared = Controller()
@@ -18,7 +18,7 @@ final class Controller: ObservableObject {
     @Published private(set) var foreground: AppRef?
     @Published private(set) var soloDial: Int?
     let audio: AudioEngine, obs = OBSClient(), discord = DiscordMute()
-    private var discordMic: AudioObjectID?   // microfone mutado no lugar do botão do Discord
+    private var discordMic: AudioObjectID?   // microphone muted in place of Discord's button
     private var nextDiscordCheck = Date.distantPast
 
     private let device = Device()
@@ -44,14 +44,14 @@ final class Controller: ObservableObject {
         audio.onChange = { [weak self] in
             guard let self else { return }
             if self.audio.volumes != self.savedVolumes || self.audio.micStandards != self.savedMics || self.audio.wiredMics != self.savedWired { self.scheduleSave() }
-            if argument("--simular") != nil, self.audio.systemVolume != self.lastSystem { self.lastSystem = self.audio.systemVolume; print("  volume do Mac: \(Int((self.lastSystem * 100).rounded()))%") }
+            if argument("--simulate") != nil, self.audio.systemVolume != self.lastSystem { self.lastSystem = self.audio.systemVolume; print("  Mac volume: \(Int((self.lastSystem * 100).rounded()))%") }
             self.refreshPanel()
         }
         if audio.micStandards != savedMics || audio.wiredMics != savedWired { scheduleSave() }
         obs.onChange = { [weak self] in self?.refreshPanel() }
         discord.onChange = { [weak self] in self?.objectWillChange.send(); self?.settleDiscord(); self?.refreshPanel() }
         for o in [audio.objectWillChange.eraseToAnyPublisher(), obs.objectWillChange.eraseToAnyPublisher()] {
-            // A janela não precisa redesenhar a cada contagem do knob.
+            // The window does not need to redraw at every knob count.
             o.throttle(for: .milliseconds(66), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         }
         noteForeground(NSWorkspace.shared.frontmostApplication)
@@ -65,19 +65,19 @@ final class Controller: ObservableObject {
         }
         device.onConnection = { [weak self] on in DispatchQueue.main.async { self?.connected = on; if on { self?.paintAll() } } }
         device.onRepaint = { [weak self] in DispatchQueue.main.async { self?.paintAll() } }
-        let logging = argument("--simular") != nil
+        let logging = argument("--simulate") != nil
         device.onEvent = { [weak self] e in
             let at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-            DispatchQueue.main.async { MainActor.assumeIsolated { if logging { print("  << aparelho físico: \(e)") }; self?.handle(e, at: at) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { if logging { print("  << physical device: \(e)") }; self?.handle(e, at: at) } }
         }
         device.onSlot = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.paintSlot() } } }
         device.start()
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         applySettings(); syncAudio()
-        if let script = argument("--simular") { simulate(script) }
+        if let script = argument("--simulate") { simulate(script) }
     }
 
-    /// `--simular "girar 1 5;apertar 2;botao 4;esperar 500;estado x"`: injeta eventos como se viessem do aparelho.
+    /// `--simulate "turn 1 5;press 2;button 4;wait 500;state x"`: injects events as if they came from the device.
     private func simulate(_ script: String) {
         setvbuf(stdout, nil, _IOLBF, 0)
         Task { @MainActor in
@@ -85,13 +85,13 @@ final class Controller: ObservableObject {
             for cmd in script.split(separator: ";") {
                 let w = cmd.split(separator: " ").map(String.init), n = (w.count > 1 ? Int(w[1]) ?? 1 : 1) - 1
                 switch w.first {
-                case "girar": handle(.turn(knob: n, steps: Int(w[2]) ?? 0))
-                case "apertar": handle(.knob(n, down: true)); handle(.knob(n, down: false))
-                case "botao": handle(.button(n, down: true)); handle(.button(n, down: false))
-                case "segurar": handle(.button(n, down: true))
-                case "soltar": handle(.button(n, down: false))
-                case "esperar": try? await Task.sleep(for: .milliseconds(n + 1))
-                case "giro":   // contagens no ritmo do aparelho, a partir de outra thread, como na vida real
+                case "turn": handle(.turn(knob: n, steps: Int(w[2]) ?? 0))
+                case "press": handle(.knob(n, down: true)); handle(.knob(n, down: false))
+                case "button": handle(.button(n, down: true)); handle(.button(n, down: false))
+                case "hold": handle(.button(n, down: true))
+                case "release": handle(.button(n, down: false))
+                case "wait": try? await Task.sleep(for: .milliseconds(n + 1))
+                case "spin":   // counts at the device's pace, from another thread, as in real life
                     let counts = w.dropFirst(2).compactMap(Int.init)
                     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                         Thread.detachNewThread {
@@ -107,7 +107,7 @@ final class Controller: ObservableObject {
                             done.resume()
                         }
                     }
-                case "previa":   // desenha a tela a partir dos bytes enviados ao aparelho (posições tiradas de uma foto)
+                case "preview":   // draws the screen from the bytes sent to the device (positions taken from a photo)
                     let img = Panel.draw(480, 272, profile.useBackgroundColor ? profile.backgroundColor.ns : .black) { c in
                         func put(_ e: [UInt8], _ w: Int, _ x: Int, _ y: Int) {
                             for (k, v) in Panel.decode(e, width: w).enumerated() where v >> 16 > 0 {
@@ -126,33 +126,33 @@ final class Controller: ObservableObject {
                             c.setFillColor(NSColor.white.cgColor); c.fill(CGRect(x: 72 + 120 * i, y: 72, width: 3, height: Int(122 * s.volume)))
                         }
                     }
-                    if let img, let d = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) { try? d.write(to: Config.folder.appendingPathComponent("previa.png")) }
-                case "latencia":
+                    if let img, let d = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) { try? d.write(to: Config.folder.appendingPathComponent("preview.png")) }
+                case "latency":
                     let l = device.takeLatency()
-                    print(String(format: "[%@] até o cabo: média %.0f ms, pior %.0f ms em %d quadros | fila máxima %d | processar 1 giro: média %.1f ms, pior %.1f ms | espera da thread: pior %.0f ms",
+                    print(String(format: "[%@] to the cable: average %.0f ms, worst %.0f ms over %d frames | longest queue %d | handling 1 count: average %.1f ms, worst %.1f ms | thread wait: worst %.0f ms",
                                  w.dropFirst().joined(separator: " "), l.average, l.worst, Int(l.count), simQueue, simWork.reduce(0, +) / Double(max(simWork.count, 1)), simWork.max() ?? 0, simHop))
                     simWork = []; simQueue = 0; simHop = 0
-                case "mic":   // pico do microfone a cada 100 ms, por n×100 ms
-                    print("  " + audio.micInfo); print("microfone: \(audio.micName) | em uso por \(audio.micUsers.sorted()) | permissão \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% mudo \(audio.micMuted) | discord mudo \(discord.muted.map { "\($0)" } ?? "?")")
+                case "mic":   // microphone peak every 100 ms, for n×100 ms
+                    print("  " + audio.micInfo); print("microphone: \(audio.micName) | used by \(audio.micUsers.sorted()) | permission \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% muted \(audio.micMuted) | discord muted \(discord.muted.map { "\($0)" } ?? "?")")
                     var line: [String] = []
                     for _ in 0..<max(n + 1, 1) { micTop = 0; micShown = 0; try? await Task.sleep(for: .milliseconds(100)); line.append(String(format: "%.3f>%.0f%%%@", micTop, micShown * 100, meters.speaking ? "*" : "")) }
-                    print(String(format: "  ruído %.4f  ", noise) + line.joined(separator: " "))
-                case "rotas": audio.routeInfo.forEach { print("    " + $0) }
-                case "esconder": discord.pretendHidden = w.count > 1 && w[1] == "sim"
-                case "discord": print("  discord mudo \(discord.muted.map { "\($0)" } ?? "?") visível \(discord.visible) | mic do Mac mudo \(audio.micMuted) | plano B \(discordMic != nil) | ícone \(isActive(.muteDiscord))")
-                case "estado":
-                    let k = (0..<4).map { i in let s = state(i); return "\(dialLabel(i))=\(Int((s.volume * 100).rounded()))%\(s.muted ? " mudo" : "") nivel \(Int(max(peaks[i].0, peaks[i].1) * 100))" }.joined(separator: " | ")
+                    print(String(format: "  noise %.4f  ", noise) + line.joined(separator: " "))
+                case "routes": audio.routeInfo.forEach { print("    " + $0) }
+                case "hide": discord.pretendHidden = w.count > 1 && w[1] == "yes"
+                case "discord": print("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(discordMic != nil) | icon \(isActive(.muteDiscord))")
+                case "state":
+                    let k = (0..<4).map { i in let s = state(i); return "\(dialLabel(i))=\(Int((s.volume * 100).rounded()))%\(s.muted ? " muted" : "") level \(Int(max(peaks[i].0, peaks[i].1) * 100))" }.joined(separator: " | ")
                     let st = device.stats
-                    print("  textos na tela: \(shownLabel)"); print("[\(w.dropFirst().joined(separator: " "))] pag \(pageIndex + 1) | \(k) | botoes ativos \((0..<4).filter { isActive(page.buttons[$0].action) }.map { $0 + 1 }) | tela \(screen) usb \(connected) \(st)")
+                    print("  text on screen: \(shownLabel)"); print("[\(w.dropFirst().joined(separator: " "))] page \(pageIndex + 1) | \(k) | active buttons \((0..<4).filter { isActive(page.buttons[$0].action) }.map { $0 + 1 }) | screen \(screen) usb \(connected) \(st)")
                 default: print("?", cmd)
                 }
             }
-            print("fim")
+            print("done")
         }
     }
     func shutdown() { saveNow(); audio.shutdown(); device.stop() }
 
-    // MARK: configuração
+    // MARK: settings
     private func configChanged(from old: Config) {
         if profile.pages.count <= pageIndex { pageIndex = profile.pages.count - 1 }
         scheduleSave()
@@ -172,7 +172,7 @@ final class Controller: ObservableObject {
         let s = config.settings
         audio.avoidBluetoothMic = s.avoidBluetoothMic
         obs.configure(enabled: s.obsEnabled, host: s.obsHost, port: s.obsPort)
-        if let old, old.brightness != s.brightness { lastInput = Date(); forcedOff = false; updateScreen() }   // acende para dar para ver
+        if let old, old.brightness != s.brightness { lastInput = Date(); forcedOff = false; updateScreen() }   // light up so the change can be seen
         if old?.brightness != s.brightness || old?.dimLevel != s.dimLevel { sendBrightness() }
     }
     func reconnectOBS() { obs.configure(enabled: config.settings.obsEnabled, host: config.settings.obsHost, port: config.settings.obsPort, force: true) }
@@ -188,7 +188,7 @@ final class Controller: ObservableObject {
     }
     func deleteProfile() { guard config.profiles.count > 1 else { return }; let id = config.active; pageIndex = 0; let next = config.profiles.first { $0.id != id }!.id; config.active = next; config.profiles.removeAll { $0.id == id } }
 
-    // MARK: alvos
+    // MARK: targets
     private func noteForeground(_ app: NSRunningApplication?) {
         guard let app, app.processIdentifier != getpid(), app.activationPolicy == .regular, let id = app.bundleIdentifier else { return }
         foreground = AppRef(bundleID: id, name: app.localizedName ?? id)
@@ -243,16 +243,16 @@ final class Controller: ObservableObject {
                         micMeter: config.settings.showMeters && targets.contains(.microphone), solo: solo)
     }
 
-    // MARK: controles físicos
+    // MARK: physical controls
     private func handle(_ e: ControlEvent, at: UInt64 = 0) {
         if eventAt == 0 { eventAt = at }
-        // Soltar um botão não conta como uso; senão "Apagar tela" reacenderia na hora.
+        // Releasing a button does not count as use; otherwise "Turn off the screen" would light up again right away.
         let press = switch e { case .turn: true; case .knob(_, let down), .button(_, let down): down }
         if press { lastInput = Date(); if screen != .on || forcedOff { forcedOff = false; updateScreen() } }
         switch e {
         case .turn(let k, let n):
             let s = state(k); guard s.available else { return }
-            // Durante o giro soma sobre o valor pedido: a saída pode arredondar o volume em degraus.
+            // While turning, add to the requested value: the output may round the volume in steps.
             let base = (percentUntil[k] ?? .distantPast) > lastInput ? turning[k] : s.volume
             let v = max(0, min(1, base + Double(n) * config.settings.step / Settings.countsPerStep / 100)); turning[k] = v
             percentUntil[k] = Date().addingTimeInterval(1.2)
@@ -265,20 +265,20 @@ final class Controller: ObservableObject {
         discord.set(want) { [weak self] r in
             guard let self else { return }
             if r == .confirmed || !want { return self.releaseMic() }
-            // Não deu para conferir no Discord: garante o silêncio mutando também o microfone que ele usa.
+            // Could not check it in Discord: make sure of the silence by also muting the microphone it uses.
             let mic = self.audio.mic(usedBy: DiscordMute.bundleID) ?? self.audio.mainMic
             if !self.audio.isMuted(mic) { self.discordMic = mic; self.audio.mute(true, mic) }
             if !DiscordMute.allowed { SystemActions.askToType() }
         }
     }
     private func releaseMic() { if let mic = discordMic { discordMic = nil; audio.mute(false, mic) } }
-    /// Se o Discord trocar de microfone enquanto isso, o mudo vai junto.
+    /// If Discord switches microphones in the meantime, the mute goes with it.
     private func followDiscordMic() {
         guard let old = discordMic, audio.isMuted(old), let new = audio.mic(usedBy: DiscordMute.bundleID), new != old else { return }
         if audio.isMuted(new) { discordMic = nil } else { discordMic = new; audio.mute(true, new) }
         audio.mute(false, old)
     }
-    /// Quando o botão do Discord reaparece, passa o mudo para ele e solta o microfone.
+    /// When Discord's button shows up again, hand the mute over to it and release the microphone.
     private func settleDiscord() {
         guard let mic = discordMic else { return }
         if !audio.isMuted(mic) { discordMic = nil } else if discord.visible { discord.muted == true ? releaseMic() : setDiscord(muted: true) }
@@ -329,7 +329,7 @@ final class Controller: ObservableObject {
         }
     }
 
-    // MARK: tela
+    // MARK: screen
     private func updateScreen() {
         let idle = Date().timeIntervalSince(lastInput), s = config.settings
         let want: Screen = forcedOff || (locked && s.offWhenLocked) ? .off : s.dimAfterMinutes > 0 && idle > Double(s.dimAfterMinutes) * 60 ? .dim : .on
@@ -357,12 +357,12 @@ final class Controller: ObservableObject {
         guard connected else { return }
         device.send((0..<4).flatMap { i -> [UInt8] in
             let c = page.dials[i].color, v = Panel.rgb565(Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
-            return Panel.meterColor(i, stops: [v, v], clip: v, cap: v)   // a barra inteira na cor escolhida, até o topo
+            return Panel.meterColor(i, stops: [v, v], clip: v, cap: v)   // the whole bar in the chosen color, up to the top
         })
         refreshPanel()
     }
-    // A tela recebe 50 quadros por segundo. Em vez de enfileirar cada mudança, marca que algo mudou e,
-    // na hora de cada quadro, monta um só com o estado mais recente.
+    // The screen takes 50 frames per second. Instead of queueing every change, note that something changed and,
+    // when each frame is due, build a single one with the latest state.
     private var dirty = false, levelsDirty = false, brightnessDirty = false, eventAt: UInt64 = 0
     private static let frameLimit = 5500
     private func refreshPanel() { dirty = true; if connected { device.requestSlot() } }
@@ -378,12 +378,12 @@ final class Controller: ObservableObject {
             let s = config.settings; brightnessDirty = false
             let level = screen == .off ? 0 : screen == .dim ? min(s.dimLevel, s.brightness) : s.brightness
             quick += Panel.brightness(level)
-            if argument("--simular") != nil { print("  brilho enviado: \(level)") }
+            if argument("--simulate") != nil { print("  brightness sent: \(level)") }
         }
         if !quick.isEmpty { device.send(quick, since: since) }
         if dirty || brightnessDirty { device.requestSlot() }
     }
-    /// Só o que mudou desde o último quadro; o que não couber fica para o próximo.
+    /// Only what changed since the last frame; what does not fit waits for the next one.
     private func changes() -> [UInt8] {
         var quick: [UInt8] = []
         for i in 0..<4 {
@@ -471,7 +471,7 @@ final class Controller: ObservableObject {
         }
     }
 
-    // MARK: medidores (20×/s)
+    // MARK: meters (20×/s)
     private var nextSoundCheck = Date().addingTimeInterval(3)
     private var nextMicCheck = Date.distantPast, speakingUntil = Date.distantPast, noise: Float = 0.012, micTop: Float = 0, micShown = 0.0
     private func tick() {
@@ -482,9 +482,9 @@ final class Controller: ObservableObject {
         guard config.settings.showMeters else { if !silent { silent = true; meters.levels = [0, 0, 0, 0]; peaks = .init(repeating: (0, 0), count: 4); holds = peaks; levelsDirty = true; device.requestSlot() }; return }
         if Date() > nextMicCheck, config.settings.avoidBluetoothMic || page.dials.contains(where: { $0.target == .microphone }) { nextMicCheck = Date().addingTimeInterval(1); audio.checkMic() }
         let p = audio.peaks()
-        // Mudo só no Discord não para a barra: outros programas (um ditado, por exemplo) continuam ouvindo.
+        // A mute in Discord alone does not stop the bar: other programs (dictation, for example) are still listening.
         let heard = audio.micPeak(), silenced = audio.micMuted
-        // Ruído de fundo: desce rápido nas pausas e sobe devagar, então a fala não conta como ruído.
+        // Background noise: falls quickly during pauses and rises slowly, so speech does not count as noise.
         if heard > 0, !audio.micMuted { noise = max(0.001, heard < noise ? noise * 0.7 + heard * 0.3 : min(noise * 1.01, 0.03)) }
         let floor = max(0.008, noise * 2.5), voice = !silenced && heard >= floor
         let mic = voice ? max(0.1, min(1, log(Double(heard / floor)) / log(Double(0.5 / floor)))) : 0

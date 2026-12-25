@@ -7,13 +7,13 @@ public enum ControlEvent: Equatable, Sendable {
     case button(Int, down: Bool)
 }
 
-/// Conexão com o aparelho. Os callbacks chegam na thread USB.
+/// Connection to the device. The callbacks run on the USB thread.
 public final class Device: @unchecked Sendable {
     public var onEvent: ((ControlEvent) -> Void)?
     public var onConnection: ((Bool) -> Void)?
-    /// O painel apagou por atraso no envio; é preciso redesenhar tudo.
+    /// The panel went blank because sending fell behind; everything must be redrawn.
     public var onRepaint: (() -> Void)?
-    /// Hora de montar o próximo quadro (resposta a `requestSlot`).
+    /// Time to build the next frame (the answer to `requestSlot`).
     public var onSlot: (() -> Void)?
     private var handle: OpaquePointer?
     private var previous: [UInt8]?

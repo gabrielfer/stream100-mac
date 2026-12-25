@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 enum Slot: Hashable { case dial(Int), button(Int) }
 
-/// Item da paleta, arrastável como texto JSON.
+/// A palette item, dragged as JSON text.
 enum PaletteItem: Codable, Hashable {
     case dial(DialTarget), button(ButtonAction)
     var json: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
@@ -144,7 +144,7 @@ struct ContentView: View {
             if c.profile.pages.count > 1 { Button { confirmPage = true } label: { Image(systemName: "trash") }.help("Delete page") }
         }
     }
-    /// Clique na paleta: usa o item selecionado; se o tipo não combina, o primeiro lugar vazio.
+    /// Click in the palette: uses the selected item; if its kind does not match, the first empty slot.
     private func use(_ item: PaletteItem) {
         switch (item, slot) {
         case (.dial, .dial), (.button, .button): assign(item, slot)
@@ -161,7 +161,7 @@ struct ContentView: View {
     }
 }
 
-/// Réplica da tela do aparelho: clicável e aceita itens arrastados.
+/// A replica of the device's screen: clickable, and accepts dragged items.
 struct PanelView: View {
     @EnvironmentObject var c: Controller
     @Binding var slot: Slot
@@ -169,7 +169,7 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) { ForEach(0..<4, id: \.self) { dial($0) } }.frame(height: 220)
-            // Com cor de fundo própria, a linha do meio some, como no aparelho.
+            // With a custom background color the line in the middle disappears, as on the device.
             LinearGradient(colors: c.page.dials.map(\.color.color), startPoint: .leading, endPoint: .trailing).frame(height: 4)
                 .opacity(c.profile.useBackgroundColor && c.profile.backgroundImage == nil ? 0 : 1)
             HStack(spacing: 0) { ForEach(0..<4, id: \.self) { button($0) } }.frame(height: 78)
@@ -231,7 +231,7 @@ private struct LevelBar: View {
     var body: some View { Capsule().fill(color).frame(height: height * meters.levels[index]) }
 }
 
-/// Deixa o ícone verde enquanto o microfone capta a sua voz.
+/// Turns the icon green while the microphone picks up your voice.
 struct SpeakingTint: ViewModifier {
     @ObservedObject var meters: Meters
     let on: Bool
@@ -366,7 +366,7 @@ struct Inspector: View {
     }
 }
 
-/// Grava a próxima combinação de teclas pressionada.
+/// Records the next key combination pressed.
 struct HotkeyField: View {
     let hotkey: Hotkey, set: (Hotkey) -> Void
     @State private var monitor: Any?

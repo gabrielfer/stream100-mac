@@ -128,8 +128,8 @@ enum ButtonAction: Codable, Hashable {
 
 struct Dial: Codable, Hashable {
     var target = DialTarget.none
-    var label = ""            // vazio = nome automático
-    var iconPath: String?     // vazio = ícone automático
+    var label = ""            // empty = automatic name
+    var iconPath: String?     // empty = automatic icon
     var color: RGB
 }
 struct PadButton: Codable, Hashable {
@@ -153,16 +153,16 @@ struct Profile: Codable, Hashable, Identifiable {
 }
 struct Settings: Codable, Hashable {
     var brightness = 80
-    var step = 2.0              // sensibilidade: 1 fina, 2 normal, 4 rápida
-    /// O aparelho manda contagens finas, não cliques: no normal, 6 contagens = 1%.
+    var step = 2.0              // sensitivity: 1 fine, 2 normal, 4 fast
+    /// The device sends fine counts, not clicks: on normal, 6 counts = 1%.
     static let countsPerStep = 12.0
     var meterStyle = 4
     var showMeters = true
-    var buttonLabels: Bool?     // opcional: arquivos antigos não têm; sem valor = sem texto
+    var buttonLabels: Bool?     // optional: old files do not have it; no value = no text
     var showButtonLabels: Bool { get { buttonLabels ?? false } set { buttonLabels = newValue } }
-    var noBluetoothMic: Bool?   // opcional: arquivos antigos não têm; sem valor = o macOS decide
+    var noBluetoothMic: Bool?   // optional: old files do not have it; no value = macOS decides
     var avoidBluetoothMic: Bool { get { noBluetoothMic ?? false } set { noBluetoothMic = newValue } }
-    var dimAfterMinutes = 10    // 0 = nunca
+    var dimAfterMinutes = 10    // 0 = never
     var dimLevel = 15
     var offWhenLocked = true
     var obsEnabled = false
@@ -180,8 +180,8 @@ struct Config: Codable, Hashable {
     var active: UUID
     var settings = Settings()
     var appVolumes: [String: AppVolume] = [:]
-    var micStandards: [String: Double]?   // por microfone: o nível que vale 100% no knob (opcional: arquivos antigos não têm)
-    var wiredMics: [String]?              // microfones sem Bluetooth já usados, do mais recente ao mais antigo
+    var micStandards: [String: Double]?   // per microphone: the level that counts as 100% on the knob (optional: old files do not have it)
+    var wiredMics: [String]?              // microphones without Bluetooth used so far, most recent first
 
     static func initial() -> Config {
         var page = Page(name: "Main")
@@ -195,13 +195,13 @@ struct Config: Codable, Hashable {
         let p = Profile(pages: [page])
         return Config(profiles: [p], active: p.id)
     }
-    /// `--config <pasta>` usa outra pasta (para testes).
+    /// `--config <folder>` uses another folder (for tests).
     static let folder = argument("--config").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Stream100")
     static let file = folder.appendingPathComponent("config.json")
     static func load() -> Config {
         guard let d = try? Data(contentsOf: file) else { return initial() }
         if let c = try? JSONDecoder().decode(Config.self, from: d), !c.profiles.isEmpty, c.profiles.allSatisfy({ !$0.pages.isEmpty }) { return c }
-        // Arquivo ilegível: guarda uma cópia em vez de sobrescrever.
+        // Unreadable file: keep a copy instead of overwriting it.
         try? d.write(to: folder.appendingPathComponent("config-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
         return initial()
     }

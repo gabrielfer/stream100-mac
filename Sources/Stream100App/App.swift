@@ -5,7 +5,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var term: DispatchSourceSignal?
     func applicationDidFinishLaunching(_ n: Notification) {
-        // Encerrar pelo terminal também salva e devolve o som dos apps.
+        // Quitting from the terminal also saves and gives the apps their sound back.
         signal(SIGTERM, SIG_IGN)
         term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term?.setEventHandler { NSApp.terminate(nil) }; term?.resume()
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Main {
     static func main() { let a = CommandLine.arguments
-        if a.contains("--teste-audio") { AudioSelfTest.run() } else if let id = argument("--teste-rota") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--teste-chamada") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--teste-mudo") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--medir") { AudioSelfTest.meter() } else if let m = argument("--teste-discord") { DiscordMute.selfTest(press: m == "apertar") } else { Stream100App.main() } }
+        if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
 }
 struct Stream100App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate

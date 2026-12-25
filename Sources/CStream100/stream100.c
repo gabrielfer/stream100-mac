@@ -17,12 +17,12 @@
 #define PID 0xe053
 #define PKT 952
 #define MAX_MESSAGE 0x2c9f
-#define LEAD_FRAMES 8      // folga mínima antes do próximo quadro USB (1 quadro = 1 ms)
-#define HORIZON_MIN 20     // quanto manter agendado à frente: menos = tela mais rápida
-#define HORIZON_MAX 64     // usado por um tempo quando o Mac está sobrecarregado e a thread atrasa
-#define CALM_TICKS 7500    // 30 s sem atraso para voltar ao mínimo
-#define SLOT_NOTICE 6      // antecedência do aviso para montar o quadro
-#define GAP_FRAMES 40      // buraco que apaga o painel: pede repintura
+#define LEAD_FRAMES 8      // minimum slack before the next USB frame (1 frame = 1 ms)
+#define HORIZON_MIN 20     // how much to keep scheduled ahead: less = faster screen
+#define HORIZON_MAX 64     // used for a while when the Mac is overloaded and the thread falls behind
+#define CALM_TICKS 7500    // 30 s without delays before going back to the minimum
+#define SLOT_NOTICE 6      // how early to ask for the next frame
+#define GAP_FRAMES 40      // a gap this long blanks the panel: ask for a repaint
 
 typedef IOUSBInterfaceInterface300 **Intf;
 
@@ -64,7 +64,7 @@ static void dropQueue(s100_t *d) {
     d->tail = NULL; d->pending = 0;
 }
 
-// ---- abertura e fechamento ----
+// ---- opening and closing ----
 static void setInt(CFMutableDictionaryRef m, CFStringRef k, int v) {
     CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &v);
     CFDictionarySetValue(m, k, n); CFRelease(n);
@@ -112,7 +112,7 @@ static void onInput(void *ctx, IOReturn r, void *arg) {
     s100_t *d = ctx; uint32_t n = (uint32_t)(uintptr_t)arg;
     if (!d->connected) return;
     if (r != kIOReturnSuccess) { if (r != kIOReturnAborted) { d->stats.last_error = r; closeDevice(d); } return; }
-    // Só repassa quando knobs ou botões mudam (bytes 0..10).
+    // Only passes on reports where knobs or buttons changed (bytes 0..10).
     if (n >= 11 && (!d->haveLast || memcmp(d->last, d->report, 11))) {
         memcpy(d->last, d->report, 11); d->haveLast = true;
         if (d->input) d->input(d->ctx, d->report, n);
@@ -143,7 +143,7 @@ fail:
     return false;
 }
 
-// ---- tela ----
+// ---- screen ----
 static void onLCD(void *ctx, IOReturn r, void *arg) {
     xfer_t *x = ctx; s100_t *d = x->owner; (void)arg;
     bool ok = r == kIOReturnSuccess;
@@ -164,7 +164,7 @@ static bool submit(s100_t *d, const uint8_t *ops, uint32_t n) {
     if (n) memcpy(m + 8, ops, n);
     uint16_t c = s100_crc(m, len); m[4] = c & 0xff; m[5] = c >> 8;
     IOReturn r = (*d->lcd)->WriteIsochPipeAsync(d->lcd, d->lcdPipe, x->data, d->nextFrame, packets, x->frames, onLCD, x);
-    if (r == kIOReturnIsoTooOld) {  // a thread atrasou: reagenda em vez de perder a mensagem
+    if (r == kIOReturnIsoTooOld) {  // the thread fell behind: reschedule instead of losing the message
         UInt64 now = 0; AbsoluteTime at;
         (*d->lcd)->GetBusFrameNumber(d->lcd, &now, &at);
         d->nextFrame = now + 2 * LEAD_FRAMES;
@@ -217,7 +217,7 @@ static void onTimer(CFRunLoopTimerRef t, void *ctx) {
         free(m);
         if (!ok) break;
     }
-    if (d->badRow > 100) closeDevice(d);  // aparelho sumiu ou travou: reabre do zero
+    if (d->badRow > 100) closeDevice(d);  // the device is gone or stuck: reopen from scratch
 }
 
 // ---- thread ----
@@ -231,7 +231,7 @@ static void onRemove(void *ctx, io_iterator_t it) {
 static void *run(void *arg) {
     s100_t *d = arg;
     pthread_setname_np("stream100.usb");
-    // Tempo real, como uma thread de áudio: o painel apaga se o envio parar por alguns quadros.
+    // Real time, like an audio thread: the panel goes blank if sending stops for a few frames.
     mach_timebase_info_data_t tb; mach_timebase_info(&tb);
     double ms = 1e6 * tb.denom / tb.numer;
     thread_time_constraint_policy_data_t rt = {(uint32_t)(4 * ms), (uint32_t)(0.5 * ms), (uint32_t)(2 * ms), 1};

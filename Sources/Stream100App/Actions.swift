@@ -8,7 +8,7 @@ enum SystemActions {
         typealias F = @convention(c) (Int, CFDictionary?) -> Bool
         let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
         if let p = dlsym(h, "MRMediaRemoteSendCommand"), unsafeBitCast(p, to: F.self)(m.rawValue, nil) { return }
-        // Alternativa: teclas de mídia (precisa de Acessibilidade).
+        // Fallback: media keys (needs Accessibility).
         let key = m == .playPause ? 16 : m == .next ? 17 : 18
         for down in [true, false] {
             NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: down ? 0xa00 : 0xb00), timestamp: 0, windowNumber: 0,
@@ -31,7 +31,7 @@ enum SystemActions {
     }
 }
 
-/// Senha do OBS guardada nas Chaves do macOS, nunca no arquivo de configuração.
+/// The OBS password, kept in the macOS Keychain and never in the settings file.
 enum Secret {
     private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Stream100 OBS", kSecAttrAccount as String: "obs-websocket"]
     static func read() -> String {
@@ -45,7 +45,7 @@ enum Secret {
     }
 }
 
-/// Cliente do obs-websocket v5 (embutido no OBS 28 ou mais novo).
+/// obs-websocket v5 client (built into OBS 28 or newer).
 @MainActor
 final class OBSClient: ObservableObject {
     @Published private(set) var connected = false
@@ -127,7 +127,7 @@ final class OBSClient: ObservableObject {
             var audio: [String] = []; self.volumes = [:]
             for n in names {
                 self.request("GetInputVolume", ["inputName": n]) { [weak self] v in
-                    guard let self, let m = v["inputVolumeMul"] as? Double else { return }   // só entradas com áudio respondem
+                    guard let self, let m = v["inputVolumeMul"] as? Double else { return }   // only inputs with audio answer
                     audio.append(n); self.inputs = audio.sorted(); self.volumes[n, default: AppVolume()].volume = Self.fader(m); self.onChange?()
                 }
                 self.request("GetInputMute", ["inputName": n]) { [weak self] v in
