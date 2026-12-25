@@ -1,0 +1,387 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum Slot: Hashable { case dial(Int), button(Int) }
+
+/// Item da paleta, arrastável como texto JSON.
+enum PaletteItem: Codable, Hashable {
+    case dial(DialTarget), button(ButtonAction)
+    var json: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+    init?(json: String) { guard let v = try? JSONDecoder().decode(PaletteItem.self, from: Data(json.utf8)) else { return nil }; self = v }
+}
+struct PaletteEntry: Identifiable { let id = UUID(); let item: PaletteItem, name: String, symbol: String }
+private let palette: [(String, [PaletteEntry])] = [
+    ("Volume (knobs)", [
+        .init(item: .dial(.system), name: "System volume", symbol: "speaker.wave.3.fill"),
+        .init(item: .dial(.microphone), name: "Microphone", symbol: "mic.fill"),
+        .init(item: .dial(.apps([])), name: "One or more apps", symbol: "app.fill"),
+        .init(item: .dial(.foreground), name: "Focused app", symbol: "macwindow"),
+        .init(item: .dial(.others), name: "All other apps", symbol: "square.stack.3d.up.fill"),
+        .init(item: .dial(.obs("")), name: "OBS audio source", symbol: "record.circle"),
+    ]),
+    ("Sound", [
+        .init(item: .button(.muteMicrophone), name: "Mute microphone", symbol: "mic.slash.fill"),
+        .init(item: .button(.muteDiscord), name: "Mute me on Discord", symbol: "mic.slash.circle.fill"),
+        .init(item: .button(.muteDial(0)), name: "Mute a channel", symbol: "speaker.slash.fill"),
+        .init(item: .button(.muteSystem), name: "Mute system", symbol: "speaker.slash"),
+        .init(item: .button(.muteAll), name: "Mute all", symbol: "speaker.slash.circle.fill"),
+        .init(item: .button(.pushToMute), name: "Hold to mute", symbol: "hand.raised.fill"),
+        .init(item: .button(.pushToTalk), name: "Hold to talk", symbol: "mic.badge.plus"),
+        .init(item: .button(.solo(0)), name: "Solo a channel", symbol: "headphones"),
+    ]),
+    ("Media", [
+        .init(item: .button(.playPause), name: "Play/Pause", symbol: "playpause.fill"),
+        .init(item: .button(.nextTrack), name: "Next track", symbol: "forward.end.fill"),
+        .init(item: .button(.previousTrack), name: "Previous track", symbol: "backward.end.fill"),
+    ]),
+    ("Navigation", [
+        .init(item: .button(.nextPage), name: "Next page", symbol: "chevron.right.2"),
+        .init(item: .button(.previousPage), name: "Previous page", symbol: "chevron.left.2"),
+        .init(item: .button(.goToPage(nil)), name: "Go to a page", symbol: "doc.on.doc.fill"),
+        .init(item: .button(.switchProfile(nil)), name: "Switch profile", symbol: "person.crop.circle.fill"),
+        .init(item: .button(.screenOff), name: "Turn off the screen", symbol: "moon.fill"),
+    ]),
+    ("Mac", [
+        .init(item: .button(.hotkey(Hotkey())), name: "Keyboard shortcut", symbol: "keyboard.fill"),
+        .init(item: .button(.launch("")), name: "Open app or file", symbol: "arrow.up.forward.app.fill"),
+        .init(item: .button(.url("")), name: "Open website", symbol: "globe"),
+    ]),
+    ("OBS", [
+        .init(item: .button(.obs(.scene(""))), name: "Switch scene", symbol: "rectangle.on.rectangle.fill"),
+        .init(item: .button(.obs(.toggleStream)), name: "Start/stop streaming", symbol: "dot.radiowaves.left.and.right"),
+        .init(item: .button(.obs(.toggleRecord)), name: "Start/stop recording", symbol: "record.circle.fill"),
+        .init(item: .button(.obs(.toggleMute(""))), name: "Mute a source", symbol: "speaker.slash.fill"),
+        .init(item: .button(.obs(.toggleVirtualCam)), name: "Virtual camera", symbol: "web.camera.fill"),
+        .init(item: .button(.obs(.saveReplay)), name: "Save replay", symbol: "gobackward"),
+    ]),
+]
+
+struct ContentView: View {
+    @EnvironmentObject var c: Controller
+    @State private var slot: Slot = .dial(0)
+    @State private var confirmProfile = false
+    @State private var confirmPage = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 230)
+            Divider()
+            VStack(spacing: 16) {
+                if !c.audio.permission { permissionBanner }
+                Spacer(minLength: 0)
+                PanelView(slot: $slot, assign: assign)
+                pages
+                brightness
+                Spacer(minLength: 0)
+            }.padding(20).frame(minWidth: 540, maxWidth: .infinity)
+            Divider()
+            Inspector(slot: slot).frame(width: 290)
+        }
+        .frame(minWidth: 1070, minHeight: 600)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Label(c.connected ? "Connected" : "Disconnected", systemImage: "circle.fill").labelStyle(.titleAndIcon).font(.callout)
+                    .foregroundStyle(c.connected ? .green : .secondary).padding(.horizontal, 8)
+            }
+            ToolbarItem {
+                Menu(c.profile.name) {
+                    ForEach(c.config.profiles) { p in Button { c.select(profile: p.id) } label: { if p.id == c.config.active { Label(p.name, systemImage: "checkmark") } else { Text(p.name) } } }
+                    Divider()
+                    Button("New Profile") { c.addProfile(copying: false) }
+                    Button("Duplicate Profile") { c.addProfile(copying: true) }
+                    Button("Delete Profile…", role: .destructive) { confirmProfile = true }.disabled(c.config.profiles.count < 2)
+                }.help("Profile")
+            }
+            ToolbarItem { SettingsLink { Label("Settings", systemImage: "gearshape") } }
+        }
+        .confirmationDialog("Delete the profile “\(c.profile.name)”?", isPresented: $confirmProfile) { Button("Delete", role: .destructive) { c.deleteProfile() } } message: { Text("Its pages will be deleted too.") }
+        .confirmationDialog("Delete the page “\(c.page.name)”?", isPresented: $confirmPage) { Button("Delete", role: .destructive) { c.deletePage() } }
+    }
+    private var permissionBanner: some View {
+        HStack {
+            Image(systemName: "lock.fill")
+            Text("To control the volume of each app, macOS needs to allow system audio recording. The sound is not recorded.").font(.callout)
+            Spacer()
+            Button("Allow") { c.audio.requestPermission() }.buttonStyle(.borderedProminent)
+            Button("System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
+        }.padding(12).background(.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+    }
+    private var sidebar: some View {
+        List {
+            ForEach(palette, id: \.0) { group in
+                Section(group.0) {
+                    ForEach(group.1) { e in
+                        HStack(spacing: 8) { Image(systemName: e.symbol).foregroundStyle(.tint).frame(width: 24); Text(e.name) }
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { use(e.item) }
+                            .onTapGesture { use(e.item) }
+                            .draggable(e.item.json) { Label(e.name, systemImage: e.symbol).padding(8).background(.regularMaterial, in: Capsule()) }
+                            .help("Click to use it on the selected item, or drag it to the screen")
+                    }
+                }
+            }
+        }.listStyle(.sidebar)
+    }
+    private var brightness: some View {
+        HStack(spacing: 10) {
+            Text("Screen brightness").foregroundStyle(.secondary)
+            Image(systemName: "sun.min.fill").foregroundStyle(.secondary)
+            Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0.rounded()) }), in: 1...100) { Text("Screen brightness") }.labelsHidden().frame(width: 220)
+            Image(systemName: "sun.max.fill").foregroundStyle(.secondary)
+            Text("\(c.config.settings.brightness)%").monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
+        }.font(.callout).padding(.top, 6).help("Saved, and applied whenever the app or the device starts")
+    }
+    private var pages: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(c.profile.pages.enumerated()), id: \.element.id) { i, p in
+                Button { c.pageIndex = i } label: {
+                    Text(p.name).padding(.horizontal, 12).padding(.vertical, 5)
+                        .foregroundStyle(i == c.pageIndex ? Color.white : .primary)
+                        .background(i == c.pageIndex ? Color.accentColor : .secondary.opacity(0.18), in: Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(i == c.pageIndex ? .isSelected : [])
+            }
+            Button { c.addPage() } label: { Image(systemName: "plus") }.help("New page")
+            if c.profile.pages.count > 1 { Button { confirmPage = true } label: { Image(systemName: "trash") }.help("Delete page") }
+        }
+    }
+    /// Clique na paleta: usa o item selecionado; se o tipo não combina, o primeiro lugar vazio.
+    private func use(_ item: PaletteItem) {
+        switch (item, slot) {
+        case (.dial, .dial), (.button, .button): assign(item, slot)
+        case (.dial, _): assign(item, .dial(c.page.dials.firstIndex { $0.target == .none } ?? 0))
+        case (.button, _): assign(item, .button(c.page.buttons.firstIndex { $0.action == .none } ?? 0))
+        }
+    }
+    private func assign(_ item: PaletteItem, _ s: Slot) {
+        switch (item, s) {
+        case (.dial(let t), .dial(let i)): c.editPage { $0.dials[i].target = t; $0.dials[i].label = ""; $0.dials[i].iconPath = nil }; slot = s
+        case (.button(let a), .button(let i)): c.editPage { $0.buttons[i] = PadButton(action: a) }; slot = s
+        default: NSSound.beep()
+        }
+    }
+}
+
+/// Réplica da tela do aparelho: clicável e aceita itens arrastados.
+struct PanelView: View {
+    @EnvironmentObject var c: Controller
+    @Binding var slot: Slot
+    let assign: (PaletteItem, Slot) -> Void
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) { ForEach(0..<4, id: \.self) { dial($0) } }.frame(height: 220)
+            // Com cor de fundo própria, a linha do meio some, como no aparelho.
+            LinearGradient(colors: c.page.dials.map(\.color.color), startPoint: .leading, endPoint: .trailing).frame(height: 4)
+                .opacity(c.profile.useBackgroundColor && c.profile.backgroundImage == nil ? 0 : 1)
+            HStack(spacing: 0) { ForEach(0..<4, id: \.self) { button($0) } }.frame(height: 78)
+        }
+        .foregroundStyle(.white)
+        .background { background }
+        .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.4)))
+        .frame(maxWidth: 580)
+    }
+    @ViewBuilder private var background: some View {
+        if let p = c.profile.backgroundImage, let i = NSImage(contentsOfFile: p) { Image(nsImage: i).resizable().scaledToFill() }
+        else if c.profile.useBackgroundColor { c.profile.backgroundColor.color } else { Color(white: 0.11) }
+    }
+    private func cell<V: View>(_ s: Slot, _ name: String, @ViewBuilder _ v: () -> V) -> some View {
+        v().frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            .background(slot == s ? Color.white.opacity(0.14) : .clear)
+            .onTapGesture { slot = s }
+            .dropDestination(for: String.self) { items, _ in guard let i = items.first.flatMap(PaletteItem.init(json:)) else { return false }; assign(i, s); return true }
+            .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityAddTraits(.isButton).accessibilityAction { slot = s }
+    }
+    private func dial(_ i: Int) -> some View {
+        let d = c.page.dials[i], s = c.state(i)
+        return cell(.dial(i), "Knob \(i + 1): \(c.dialLabel(i))") {
+            VStack(spacing: 6) {
+                icon(c.dialImage(i), s.muted ? (d.target == .microphone ? "mic.slash.fill" : "speaker.slash.fill") : d.target.symbol).opacity(d.target == .none ? 0.35 : 1)
+                    .modifier(SpeakingTint(meters: c.meters, on: d.target == .microphone && !s.muted))
+                Text(d.target == .none ? "Knob \(i + 1)" : c.dialLabel(i)).font(.caption.bold()).lineLimit(1).opacity(d.target == .none ? 0.4 : 1)
+                GeometryReader { g in
+                    HStack(alignment: .bottom, spacing: 5) {
+                        ZStack(alignment: .bottom) {
+                            Capsule().fill(.white.opacity(0.15))
+                            LevelBar(meters: c.meters, index: i, color: d.color.color, height: g.size.height)
+                        }.frame(width: 16)
+                        Rectangle().fill(s.muted ? .gray : .white).frame(width: 3, height: max(2, g.size.height * s.volume))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+                Text(d.target == .none ? " " : s.muted ? "Muted" : s.available ? "\(Int((s.volume * 100).rounded()))%" : "unavailable").font(.caption2.monospacedDigit()).foregroundStyle(s.muted ? .red : .secondary)
+            }.padding(.vertical, 12)
+        }
+    }
+    private func button(_ i: Int) -> some View {
+        let b = c.page.buttons[i], on = c.isActive(b.action)
+        return cell(.button(i), "Button \(i + 1): \(c.buttonLabel(i))") {
+            VStack(spacing: 5) {
+                icon(c.buttonImage(i), b.action.symbol).foregroundStyle(on ? .red : .white)
+                if c.config.settings.showButtonLabels { Text(b.action == .none ? "Button \(i + 1)" : c.buttonLabel(i)).font(.caption.bold()).lineLimit(1) }
+            }.opacity(b.action == .none ? 0.4 : 1)
+        }
+    }
+    @ViewBuilder private func icon(_ img: NSImage?, _ symbol: String) -> some View {
+        if let img { Image(nsImage: img).resizable().scaledToFit().frame(width: 30, height: 30) }
+        else { Image(systemName: symbol).font(.system(size: 21)).frame(width: 30, height: 30) }
+    }
+}
+
+private struct LevelBar: View {
+    @ObservedObject var meters: Meters
+    let index: Int, color: Color, height: CGFloat
+    var body: some View { Capsule().fill(color).frame(height: height * meters.levels[index]) }
+}
+
+/// Deixa o ícone verde enquanto o microfone capta a sua voz.
+struct SpeakingTint: ViewModifier {
+    @ObservedObject var meters: Meters
+    let on: Bool
+    func body(content: Content) -> some View { content.foregroundStyle(on && meters.speaking ? .green : .white) }
+}
+
+struct Inspector: View {
+    @EnvironmentObject var c: Controller
+    let slot: Slot
+    var body: some View {
+        Form {
+            switch slot {
+            case .dial(let i): dial(i)
+            case .button(let i): button(i)
+            }
+            Section("Page") { TextField("Name", text: Binding(get: { c.page.name }, set: { v in c.editPage { $0.name = v } })) }
+            Section("Profile") {
+                TextField("Name", text: Binding(get: { c.profile.name }, set: { v in c.editProfile { $0.name = v } }))
+                Toggle("Background color", isOn: Binding(get: { c.profile.useBackgroundColor }, set: { v in c.editProfile { $0.useBackgroundColor = v } }))
+                if c.profile.useBackgroundColor { ColorPicker("Color", selection: Binding(get: { c.profile.backgroundColor.color }, set: { v in c.editProfile { $0.backgroundColor = RGB(v) } }), supportsOpacity: false) }
+                file("Background image", c.profile.backgroundImage) { v in c.editProfile { $0.backgroundImage = v } }
+            }
+        }.formStyle(.grouped)
+    }
+    @ViewBuilder private func dial(_ i: Int) -> some View {
+        let d = c.page.dials[i]
+        Section("Knob \(i + 1)") {
+            LabeledContent("Controls", value: d.target.title)
+            switch d.target {
+            case .apps(let chosen): appPicker(i, chosen)
+            case .obs(let n):
+                Picker("Source", selection: Binding(get: { n }, set: { v in c.editPage { $0.dials[i].target = .obs(v) } })) {
+                    Text("Choose…").tag(""); ForEach(options(c.obs.inputs, n), id: \.self) { Text($0).tag($0) }
+                }
+                obsHint
+            case .microphone:
+                LabeledContent("Microphone", value: c.audio.micName)
+                Button("Use Current Level as 100%") { c.audio.useCurrentMicAsFull() }
+                    .help("100% is the microphone’s standard volume, with no boost. To change it, adjust the microphone in System Settings > Sound > Input and click here.")
+                if c.audio.micAccess == .denied || c.audio.micAccess == .restricted {
+                    Text("To make the bar rise when you speak, allow Stream 100 to use the microphone in System Settings.").font(.caption).foregroundStyle(.secondary)
+                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!) }
+                } else {
+                    Text(c.audio.micUsers.isEmpty ? "No app is using the microphone. The bar moves when an app uses it." : "This is the microphone in use now. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .system where !c.audio.systemAdjustable: Text("macOS can’t change the volume of the current output (common with monitors).").font(.caption).foregroundStyle(.secondary)
+            default: EmptyView()
+            }
+            if d.target != .none {
+                let s = c.state(i)
+                Slider(value: Binding(get: { s.volume }, set: { c.setVolume(i, $0) })) { Text("Volume") }.disabled(!s.available)
+                Toggle("Mute", isOn: Binding(get: { s.muted }, set: { _ in c.toggleMute(i) })).disabled(!s.available)
+                TextField("Name on screen", text: Binding(get: { d.label }, set: { v in c.editPage { $0.dials[i].label = v } }), prompt: Text(c.dialLabel(i)))
+                ColorPicker("Bar color", selection: Binding(get: { d.color.color }, set: { v in c.editPage { $0.dials[i].color = RGB(v) } }), supportsOpacity: false)
+                file("Icon", d.iconPath) { v in c.editPage { $0.dials[i].iconPath = v } }
+                Button("Clear Knob", role: .destructive) { c.editPage { $0.dials[i].target = .none; $0.dials[i].label = ""; $0.dials[i].iconPath = nil } }
+            }
+        }
+    }
+    @ViewBuilder private func appPicker(_ i: Int, _ chosen: [AppRef]) -> some View {
+        ForEach(chosen, id: \.self) { a in
+            HStack {
+                if let img = Controller.appIcon(a.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
+                Text(a.name); Spacer()
+                Button { c.editPage { $0.dials[i].target = .apps(chosen.filter { $0 != a }) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).accessibilityLabel("Remove \(a.name)")
+            }
+        }
+        Menu("Add App") {
+            ForEach(c.audio.apps.filter { a in a.regular && !chosen.contains { $0.bundleID == a.id } }) { a in
+                Button(a.playing ? "\(a.name) (playing)" : a.name) { c.editPage { $0.dials[i].target = .apps(chosen + [AppRef(bundleID: a.id, name: a.name)]) } }
+            }
+            Divider()
+            Button("Choose from Applications…") {
+                pick([.application], URL(fileURLWithPath: "/Applications")) { u in
+                    guard let id = Bundle(url: u)?.bundleIdentifier, !chosen.contains(where: { $0.bundleID == id }) else { return }
+                    let n = FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")
+                    c.editPage { $0.dials[i].target = .apps(chosen + [AppRef(bundleID: id, name: n)]) }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func button(_ i: Int) -> some View {
+        let b = c.page.buttons[i]
+        let set = { (a: ButtonAction) in c.editPage { $0.buttons[i].action = a } }
+        Section("Button \(i + 1)") {
+            LabeledContent("Action", value: b.action.title)
+            switch b.action {
+            case .muteDial(let n): channel(n) { set(.muteDial($0)) }
+            case .solo(let n): channel(n) { set(.solo($0)) }; Text("Silences the other controlled apps until you press it again.").font(.caption).foregroundStyle(.secondary)
+            case .muteDiscord:
+                if DiscordMute.allowed { Text("Presses Discord’s own mute button, even in the background.").font(.caption).foregroundStyle(.secondary) }
+                else {
+                    Text("Without the Accessibility permission, the button mutes the microphone for the whole Mac.").font(.caption).foregroundStyle(.secondary)
+                    Button("Allow in Accessibility…") { SystemActions.askToType() }
+                }
+            case .goToPage(let id): Picker("Page", selection: Binding(get: { id }, set: { set(.goToPage($0)) })) { Text("Choose…").tag(UUID?.none); ForEach(c.profile.pages) { Text($0.name).tag(Optional($0.id)) } }
+            case .switchProfile(let id): Picker("Profile", selection: Binding(get: { id }, set: { set(.switchProfile($0)) })) { Text("Choose…").tag(UUID?.none); ForEach(c.config.profiles) { Text($0.name).tag(Optional($0.id)) } }
+            case .hotkey(let h):
+                HotkeyField(hotkey: h) { set(.hotkey($0)) }
+                if !SystemActions.canType { Button("Allow in Accessibility…") { SystemActions.askToType() } }
+            case .launch(let p): file("Open", p.isEmpty ? nil : p, types: [.item, .application], from: URL(fileURLWithPath: "/Applications")) { set(.launch($0 ?? "")) }
+            case .url(let u): TextField("Address", text: Binding(get: { u }, set: { set(.url($0)) }), prompt: Text("https://…"))
+            case .obs(.scene(let s)): Picker("Scene", selection: Binding(get: { s }, set: { set(.obs(.scene($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.scenes, s), id: \.self) { Text($0).tag($0) } }; obsHint
+            case .obs(.toggleMute(let s)): Picker("Source", selection: Binding(get: { s }, set: { set(.obs(.toggleMute($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.inputs, s), id: \.self) { Text($0).tag($0) } }; obsHint
+            case .obs: obsHint
+            default: EmptyView()
+            }
+            if b.action != .none {
+                if c.config.settings.showButtonLabels { TextField("Name on screen", text: Binding(get: { b.label }, set: { v in c.editPage { $0.buttons[i].label = v } }), prompt: Text(c.buttonLabel(i))) }
+                file("Icon", b.iconPath) { v in c.editPage { $0.buttons[i].iconPath = v } }
+                Button("Clear Button", role: .destructive) { c.editPage { $0.buttons[i] = PadButton() } }
+            }
+        }
+    }
+    @ViewBuilder private var obsHint: some View { if !c.obs.connected { Text("Connect OBS in Settings → OBS.").font(.caption).foregroundStyle(.secondary) } }
+    private func options(_ all: [String], _ current: String) -> [String] { current.isEmpty || all.contains(current) ? all : all + [current] }
+    private func channel(_ n: Int, _ set: @escaping (Int) -> Void) -> some View {
+        Picker("Channel", selection: Binding(get: { n }, set: set)) { ForEach(0..<4, id: \.self) { Text("\($0 + 1): \(c.dialLabel($0))").tag($0) } }
+    }
+    private func file(_ title: String, _ path: String?, types: [UTType] = [.image], from: URL? = nil, _ set: @escaping (String?) -> Void) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Button(path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Choose…") { pick(types, from) { set($0.path) } }.lineLimit(1)
+                if path != nil { Button { set(nil) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Remove") }
+            }
+        }
+    }
+    private func pick(_ types: [UTType], _ from: URL?, _ done: (URL) -> Void) {
+        let p = NSOpenPanel(); p.allowedContentTypes = types; p.directoryURL = from
+        if p.runModal() == .OK, let u = p.url { done(u) }
+    }
+}
+
+/// Grava a próxima combinação de teclas pressionada.
+struct HotkeyField: View {
+    let hotkey: Hotkey, set: (Hotkey) -> Void
+    @State private var monitor: Any?
+    var body: some View {
+        LabeledContent("Shortcut") { Button(monitor != nil ? "Press the keys…" : hotkey.label.isEmpty ? "Record Shortcut" : hotkey.label) { monitor == nil ? record() : stop() } }.onDisappear(perform: stop)
+    }
+    private func record() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
+            let names: [UInt16: String] = [36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 123: "←", 124: "→", 125: "↓", 126: "↑"]
+            let special = e.specialKey.map { (0xF704...0xF726).contains($0.rawValue) ? "F\($0.rawValue - 0xF703)" : nil } ?? nil
+            let key = names[e.keyCode] ?? special ?? e.charactersIgnoringModifiers?.uppercased() ?? "?"
+            let mods = (f.contains(.control) ? "⌃" : "") + (f.contains(.option) ? "⌥" : "") + (f.contains(.shift) ? "⇧" : "") + (f.contains(.command) ? "⌘" : "")
+            set(Hotkey(keyCode: e.keyCode, flags: UInt64(f.rawValue), label: mods + key)); stop()
+            return nil
+        }
+    }
+    private func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+}

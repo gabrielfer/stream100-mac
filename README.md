@@ -1,0 +1,76 @@
+# Stream 100 for macOS
+
+An unofficial Mac app for the **Hercules Stream 100** audio controller. The official software only runs on Windows; this one makes the knobs, buttons and screen work on a Mac.
+
+![The app window, with a live copy of the device screen](docs/screenshot.png)
+
+> This project is not affiliated with, endorsed by or supported by Hercules or Guillemot Corporation. It does not contain any of their software. Use it at your own risk.
+
+## What it does
+
+- **Knobs:** system volume, microphone, one or more apps, the app in front, all other apps, or an OBS source. Press a knob to mute it.
+- **Buttons:** mute (microphone, one channel, system, everything), mute yourself on Discord, hold to mute, hold to talk, solo a channel, play/pause and tracks, pages and profiles, keyboard shortcuts, open an app, file or website, turn off the screen, and OBS actions.
+- **Screen:** icons, names, volume and live sound level for each knob, with your own colors, icons and background.
+- **Microphone bar:** rises and turns the icon green when you speak, so you can see your voice is going out.
+- **Pages and profiles:** as many layouts as you want.
+- **Brightness:** saved, and applied every time the app or the device starts.
+
+## Requirements
+
+- A Hercules Stream 100 (USB `06f8:e053`)
+- macOS 14.4 or later
+- Xcode 16 or later, to build it
+
+It has been built and used on one Apple Silicon Mac with macOS 27. Other versions and Intel Macs should work but have not been tested.
+
+## Install
+
+There is no ready-made download yet, so you build it yourself:
+
+```bash
+git clone https://github.com/gabrielfer/stream100-mac.git
+cd stream100-mac
+./build.sh --install
+open "/Applications/Stream 100.app"
+```
+
+No driver is needed. If you have an Apple Development certificate, the script uses it and macOS remembers the permissions between builds. Without one, macOS may ask for them again after each build.
+
+## Permissions
+
+macOS asks for these when they are needed. Each one is optional, and only the feature next to it stops working without it.
+
+| Permission | Used for |
+| --- | --- |
+| System audio recording | Changing the volume of each app |
+| Microphone | The microphone level bar |
+| Accessibility | Muting yourself on Discord, and keyboard shortcuts |
+
+## Privacy
+
+The app has no analytics and no account. Sound is processed in memory and never recorded or sent. The only network connection it makes is to OBS, if you turn that on. The OBS password is kept in the macOS Keychain, and your settings are in `~/Library/Application Support/Stream100`.
+
+## Known limits
+
+- **Less tested:** OBS, keyboard shortcuts, sleep and wake.
+- **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the Mac microphone, because it can't confirm the result.
+- **Volume above 100%** is not available for apps.
+- **Not included** from the Windows software: Spotify, Twitch, Streamlabs, Philips Hue, Discord member volumes, voice effects and crossfader.
+- When the app closes, every app goes back to its own full volume.
+
+## How it works
+
+- `Sources/CStream100`: USB transport in C. Knobs and buttons arrive on an interrupt endpoint; the screen is fed by an isochronous endpoint, 50 frames per second, and goes dark if the frames stop.
+- `Sources/Stream100Kit`: the screen commands (icons, labels, bars, background, brightness).
+- `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps.
+- `Sources/s100test`: a small command-line test for the device (`swift run s100test`).
+
+The app also uses two private macOS frameworks, for media keys and for checking the audio permission, so it can't go on the App Store and a future macOS update may break those parts. Code comments are in Portuguese.
+
+## Credits
+
+[OpenStream100](https://github.com/AnaheimTulley/OpenStream100), another open project for this device, helped confirm one of the screen layout commands.
+
+## License
+
+[MIT](LICENSE). Hercules and Stream 100 are trademarks of their owner. Other names and icons in the screenshot belong to their owners.

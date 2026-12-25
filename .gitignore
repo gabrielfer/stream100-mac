@@ -1,0 +1,8 @@
+.build*/
+.swiftpm/
+*.app
+*.iconset/
+*.log
+.DS_Store
+.claude/
+config.json

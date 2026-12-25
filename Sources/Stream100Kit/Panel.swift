@@ -1,0 +1,248 @@
+import AppKit
+
+/// Comandos da tela do Stream 100 (480×272). Os elementos nativos têm posição fixa no firmware:
+/// linha 0 = knobs, linha 1 = botões; 4 colunas.
+public enum Panel {
+    public static let width = 480, height = 272
+
+    static func le(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xff), UInt8(v >> 8)] }
+    public static func rgb565(_ r: Int, _ g: Int, _ b: Int) -> UInt16 {
+        UInt16((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3))
+    }
+
+    /// Mensagens que acordam o painel depois de conectar.
+    public static func wake(brightness: Int, meterStyle: Int = 4) -> [[UInt8]] {
+        var reset: [UInt8] = [0x14, 0x12, 0, 0, 0, 0]
+        for c in 0..<4 { reset += [0x30, UInt8(c), 0] }
+        reset += [0x32] + [UInt8](repeating: 0, count: 25)
+        reset += [0x38] + [UInt8](repeating: 0, count: 15)
+        for c in 0..<4 {
+            for bank in [UInt8(c), 0x80 | UInt8(c)] {
+                reset += [0x34, bank] + [UInt8](repeating: 0, count: 7)
+                reset += [0x40, bank, 0, 0, 0, 0, 0x41, bank, 0, 0xc0, 0, 0xc0]
+            }
+        }
+        var out: [[UInt8]] = [
+            [0x10, 0x01, 0x0a, 0, 0, 0, 0xf4, 0x65, 0x36, 0x20, 0x51, 0x01] + [UInt8](repeating: 0, count: 12) + [0x11, 0],
+            reset, self.brightness(brightness), [0x14], [0x14], [0x14],   // brilho logo no começo, para não acender forte
+        ]
+        out += [[UInt8]](repeating: [0x00], count: 24)   // deixa o painel estabilizar
+        out.append(layout() + meters(style: meterStyle))
+        out.append(self.brightness(brightness))
+        return out
+    }
+    public static func brightness(_ v: Int) -> [UInt8] { [0x31, 1, 0, UInt8(max(0, min(100, v)))] }
+    public static func led(_ button: Int, _ state: Int) -> [UInt8] { [0x30, UInt8(button), UInt8(state)] }
+    /// `custom`: usa o fundo enviado por nós em vez do fundo de fábrica.
+    /// `lines`: cor (ARGB) dos separadores dos botões, sem a linha colorida do meio (estilo 1). Sem ela, o estilo 4, de fábrica.
+    public static func layout(custom: Bool = false, lines: UInt32? = nil) -> [UInt8] {
+        let c = lines ?? 0xffffffff
+        return [0x38, 0, custom ? 0xff : 0] + [UInt8](repeating: 0xff, count: 8) + [lines == nil ? 4 : 1] + (0..<4).map { UInt8(c >> ($0 * 8) & 0xff) }
+    }
+    public static func meters(style: Int) -> [UInt8] {
+        let companion: UInt8 = style == 2 ? 2 : 1
+        return [0x32, 0] + (0..<4).flatMap { _ in [0x80 | UInt8(style), companion, 7, 7, 0, 0x64] }
+    }
+    /// Cor das barras de um canal; `stops` vai de baixo para cima (até 16).
+    public static func meterColor(_ ch: Int, stops: [UInt16], clip: UInt16 = 0xf800, cap: UInt16 = 0xffff, back: UInt16 = 0x2104) -> [UInt8] {
+        let s = Array(stops.prefix(16))
+        return [0x34, UInt8(ch)] + le(back) + le(clip) + le(cap) + [UInt8(s.count)] + s.flatMap(le)
+            + [0x34, 0x80 | UInt8(ch)] + le(0x2104) + le(0xf800) + le(0xffff) + [2] + le(0x8410) + le(0x8410)
+    }
+    public static func volume(_ ch: Int, _ v: Double, muted: Bool) -> [UInt8] {
+        let raw = le(UInt16(max(0, min(1, v)) * 65535)), grey: UInt8 = muted ? 0x60 : 0
+        return [0x41, grey | UInt8(ch)] + raw + raw + [0x41, 0x80 | grey | UInt8(ch)] + raw + raw
+    }
+    /// Níveis 0...1 (atual e pico, esquerda e direita).
+    public static func level(_ ch: Int, _ l: Double, _ r: Double, _ pl: Double, _ pr: Double) -> [UInt8] {
+        let q = { (x: Double) in UInt8(max(0, min(1, x)) * 0x73) }
+        let v = [q(l), q(r), max(q(l), q(pl)), max(q(r), q(pr))]
+        return [0x40, UInt8(ch)] + v + [0x40, 0x80 | UInt8(ch)] + v
+    }
+
+    // ---- imagens ----
+    public static func icon(row: Int, slot: Int, _ image: CGImage?) -> [UInt8] {
+        element(0x35, row, slot, image, 32, 32)
+    }
+    public static func label(row: Int, slot: Int, _ text: String, color: NSColor = .white) -> [UInt8] {
+        let c = color.usingColorSpace(.sRGB) ?? .white
+        let rgb = [c.redComponent, c.greenComponent, c.blueComponent].map { Double($0) * 255 }
+        return element(0x36, row, slot, textMask(text).map { pixel(rgb[0], rgb[1], rgb[2], alpha: Double($0) / 255) }, 110)
+    }
+
+    private static var glyphCache: [String: [UInt8]] = [:]   // só usado na thread principal
+    /// Texto 110×16 alinhado aos pixels: cada letra ocupa um número inteiro de pixels e usa o
+    /// deslocamento (e um leve ajuste de largura) que deixa as hastes mais nítidas.
+    static func textMask(_ text: String) -> [UInt8] {
+        let w = 110, h = 16, cell = 32, pad = 8, base = 4.0
+        func font(_ name: String) -> CTFont { (NSFont(name: name, size: 12.85) ?? .systemFont(ofSize: 13, weight: .semibold)) as CTFont }
+        func glyphs(_ t: String, _ f: CTFont) -> [(CTFont, CGGlyph, Double)] {
+            t.flatMap { ch -> [(CTFont, CGGlyph, Double)] in
+                let u = Array(String(ch).utf16); var g = [CGGlyph](repeating: 0, count: u.count), use = f
+                if !CTFontGetGlyphsForCharacters(f, u, &g, u.count) {
+                    use = CTFontCreateForString(f, String(ch) as CFString, CFRange(location: 0, length: u.count))
+                    CTFontGetGlyphsForCharacters(use, u, &g, u.count)
+                }
+                return g.filter { $0 != 0 }.map { gl in var gl = gl; return (use, gl, CTFontGetAdvancesForGlyphs(use, .horizontal, &gl, nil, 1)) }
+            }
+        }
+        func width(_ g: [(CTFont, CGGlyph, Double)]) -> Int { g.reduce(0) { $0 + Int($1.2.rounded()) } }
+        // Negrito; se não couber, a versão normal, mais estreita; se ainda não couber, reticências.
+        var run = glyphs(text, font("Tahoma-Bold"))
+        if width(run) > w { run = glyphs(text, font("Tahoma")) }
+        var cut = text
+        while width(run) > w, !cut.isEmpty { cut.removeLast(); run = glyphs(cut.trimmingCharacters(in: .whitespaces) + "…", font("Tahoma")) }
+
+        var out = [UInt8](repeating: 0, count: w * h), x = (w - width(run)) / 2
+        for (f, g, adv) in run {
+            let key = "\(CTFontCopyPostScriptName(f))/\(g)"
+            var best = glyphCache[key] ?? [], top = -Double.infinity
+            if best.isEmpty { for sx in [1, 0.98, 1.02, 0.95, 1.05, 0.92, 1.08] { for k in -4...4 {
+                var buf = [UInt8](repeating: 0, count: cell * h)
+                buf.withUnsafeMutableBytes { p in
+                    guard let c = CGContext(data: p.baseAddress, width: cell, height: h, bitsPerComponent: 8, bytesPerRow: cell,
+                                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+                    c.setAllowsFontSmoothing(false); c.setShouldSmoothFonts(false)
+                    c.setAllowsFontSubpixelPositioning(true); c.setShouldSubpixelPositionFonts(true)
+                    c.setAllowsFontSubpixelQuantization(false); c.setShouldSubpixelQuantizeFonts(false)
+                    c.setFillColor(gray: 1, alpha: 1)
+                    c.translateBy(x: Double(pad) + Double(k) / 8 + adv * (1 - sx) / 2, y: base); c.scaleBy(x: sx, y: 1)
+                    var gl = g, o = CGPoint.zero; CTFontDrawGlyphs(f, &gl, &o, 1, c)
+                }
+                // Nitidez: quanto mais perto de tudo-ou-nada, melhor.
+                var sum = 0.0, sq = 0.0; for v in buf where v > 0 { let d = Double(v); sum += d; sq += d * d }
+                let score = sq / max(sum, 1) - abs(Double(k)) * 0.4 - abs(sx - 1) * 60
+                if score > top { top = score; best = buf }
+            } }; glyphCache[key] = best }
+            for y in 0..<h { for cx in 0..<cell where best[y * cell + cx] > 0 {
+                let px = x + cx - pad; guard px >= 0, px < w else { continue }
+                let v = max(0, min(1, (Double(best[y * cell + cx]) / 255 - 0.2) / 0.6))
+                out[y * w + px] = max(out[y * w + px], UInt8(v * 255))
+            } }
+            x += Int(adv.rounded())
+        }
+        return out
+    }
+
+    /// Pixel de 20 bits: 4 de alfa + RGB565 já multiplicado pelo alfa, como o painel espera.
+    static func pixel(_ r: Double, _ g: Double, _ b: Double, alpha: Double) -> UInt32 {
+        let nib = Int((alpha * 15).rounded()); guard nib > 0 else { return 0 }
+        let k = Double(nib) / 15
+        return UInt32(nib) << 16 | UInt32(rgb565(Int(r * k), Int(g * k), Int(b * k)))
+    }
+    static func element(_ op: UInt8, _ row: Int, _ slot: Int, _ image: CGImage?, _ w: Int, _ h: Int) -> [UInt8] {
+        let raw = rgba(image, w, h, nil)
+        return element(op, row, slot, (0..<w * h).map { i in
+            let a = Double(raw[i * 4 + 3]); guard a > 0 else { return 0 }
+            let c = (0..<3).map { min(255, Double(raw[i * 4 + $0]) * 255 / a) }
+            return pixel(c[0], c[1], c[2], alpha: a / 255)
+        }, w)
+    }
+    /// RLE por linha: byte = repetição<<4 | alfa (0 = transparente, sem cor), depois a cor RGB565.
+    static func element(_ op: UInt8, _ row: Int, _ slot: Int, _ px: [UInt32], _ w: Int) -> [UInt8] {
+        var rle: [UInt8] = []
+        for y in 0..<px.count / w {
+            var x = 0
+            while x < w {
+                let v = px[y * w + x]; var n = 1
+                while x + n < w && px[y * w + x + n] == v { n += 1 }
+                x += n
+                while n > 0 {
+                    let run = x == w ? n : min(n, 15), nib = UInt8(v >> 16)
+                    rle.append(UInt8(x == w ? 0 : run) << 4 | nib)
+                    if nib > 0 { rle += le(UInt16(v & 0xffff)) }
+                    n -= run
+                }
+            }
+        }
+        return [op, UInt8(row), UInt8(slot)] + le(UInt16(rle.count)) + rle
+    }
+
+    /// Desfaz `element`, para conferir o que o aparelho recebe. Devolve pixels de 20 bits.
+    public static func decode(_ e: [UInt8], width w: Int) -> [UInt32] {
+        var out: [UInt32] = [], k = 5
+        while k < e.count {
+            let run = Int(e[k] >> 4), nib = UInt32(e[k] & 15); k += 1
+            var v: UInt32 = 0
+            if nib > 0, k + 1 < e.count { v = nib << 16 | UInt32(e[k]) | UInt32(e[k + 1]) << 8; k += 2 }
+            out += [UInt32](repeating: v, count: run == 0 ? w - out.count % w : run)
+        }
+        return out
+    }
+    public static func draw(_ w: Int, _ h: Int, _ back: NSColor, _ body: (CGContext) -> Void) -> CGImage? {
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.setFillColor(back.cgColor); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        body(c)
+        NSGraphicsContext.restoreGraphicsState()
+        return c.makeImage()
+    }
+    static func rgba(_ image: CGImage?, _ w: Int, _ h: Int, _ back: NSColor?) -> [UInt8] {
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        buf.withUnsafeMutableBytes { p in
+            guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            let r = CGRect(x: 0, y: 0, width: w, height: h)
+            if let back { c.setFillColor(back.cgColor); c.fill(r) }
+            c.interpolationQuality = .high
+            if let image { c.draw(image, in: r) }
+        }
+        return buf
+    }
+    static func pixels(_ image: CGImage?, _ w: Int, _ h: Int, _ back: NSColor) -> [UInt16] {
+        let buf = rgba(image, w, h, back)
+        return (0..<w * h).map { rgb565(Int(buf[$0 * 4]), Int(buf[$0 * 4 + 1]), Int(buf[$0 * 4 + 2])) }
+    }
+
+    // Cada bloco é uma subamostra 60×68 entrelaçada do quadro inteiro (ordem do firmware).
+    static let phase: [(Int, Int)] = [
+        (0, 0), (4, 0), (0, 2), (4, 2), (2, 0), (6, 0), (2, 2), (6, 2),
+        (0, 1), (2, 1), (4, 1), (6, 1), (0, 3), (2, 3), (4, 3), (6, 3),
+        (1, 0), (3, 0), (5, 0), (7, 0), (1, 2), (3, 2), (5, 2), (7, 2),
+        (1, 1), (3, 1), (5, 1), (7, 1), (1, 3), (3, 3), (5, 3), (7, 3),
+    ]
+    /// Fundo de tela inteira: 32 mensagens; a primeira leva o layout e a paleta de 256 cores.
+    public static func background(_ image: CGImage?, lines: UInt32? = nil) -> [[UInt8]] {
+        let px = pixels(image, width, height, .black)
+        let (palette, map) = quantize(px)
+        return phase.enumerated().map { t, off in
+            var m: [UInt8] = []
+            if t == 0 { m += layout(custom: true, lines: lines) + [0x33, 0, 0, 0, 0, 1, 0] + palette.flatMap(le) }
+            m += [0x37, 1, UInt8(t), 0, 0, 0, 0, 0xf0, 0x0f]
+            m.reserveCapacity(m.count + 4080)
+            for y in 0..<68 { for x in 0..<60 { m.append(map[px[(y * 4 + off.1) * width + x * 8 + off.0]]!) } }
+            return m
+        }
+    }
+    /// Corte mediano para no máximo 256 cores RGB565.
+    static func quantize(_ px: [UInt16]) -> ([UInt16], [UInt16: UInt8]) {
+        var count: [UInt16: Int] = [:]
+        for p in px { count[p, default: 0] += 1 }
+        func ch(_ c: UInt16, _ i: Int) -> Int { i == 0 ? Int(c >> 11) << 1 : i == 1 ? Int(c >> 5 & 63) : Int(c & 31) << 1 }
+        var boxes: [[UInt16]] = [Array(count.keys)]
+        func spread(_ b: [UInt16]) -> (Int, Int) {
+            (0..<3).map { i in let v = b.map { ch($0, i) }; return (v.max()! - v.min()!, i) }.max { $0.0 < $1.0 }!
+        }
+        var spreads = [spread(boxes[0])]
+        while boxes.count < 256 {
+            guard let k = spreads.indices.filter({ boxes[$0].count > 1 }).max(by: { spreads[$0].0 < spreads[$1].0 }) else { break }
+            let axis = spreads[k].1, s = boxes[k].sorted { ch($0, axis) < ch($1, axis) }
+            let half = s.reduce(0) { $0 + count[$1]! } / 2
+            var acc = 0, cut = 0
+            for (i, c) in s.enumerated() { acc += count[c]!; if acc >= half { cut = i + 1; break } }
+            cut = max(1, min(s.count - 1, cut))
+            boxes[k] = Array(s[..<cut]); boxes.append(Array(s[cut...]))
+            spreads[k] = spread(boxes[k]); spreads.append(spread(boxes.last!))
+        }
+        var palette = [UInt16](repeating: 0, count: 256), map: [UInt16: UInt8] = [:]
+        for (i, b) in boxes.enumerated() {
+            let n = b.reduce(0) { $0 + count[$1]! }
+            let avg = (0..<3).map { a in b.reduce(0) { $0 + ch($1, a) * count[$1]! } / n }
+            palette[i] = UInt16(avg[0] >> 1) << 11 | UInt16(avg[1]) << 5 | UInt16(avg[2] >> 1)
+            for c in b { map[c] = UInt8(i) }
+        }
+        return (palette, map)
+    }
+}

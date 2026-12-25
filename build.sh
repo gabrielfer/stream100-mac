@@ -1,0 +1,40 @@
+#!/bin/zsh
+# Builds "Stream 100.app" in this folder.
+#   ./build.sh             build only
+#   ./build.sh --install   build and copy to /Applications
+# SIGN_ID=<identity> picks the signing certificate; SIGN_ID=- signs without one.
+set -e
+cd "${0:A:h}"
+[[ -z "$DEVELOPER_DIR" && -d /Applications/Xcode.app ]] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+swift build -c release --product Stream100App
+APP="Stream 100.app"
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp .build/release/Stream100App "$APP/Contents/MacOS/Stream100"
+cp AppIcon.icns "$APP/Contents/Resources/"
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.stream100.app</string>
+  <key>CFBundleName</key><string>Stream 100</string>
+  <key>CFBundleExecutable</key><string>Stream100</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.4</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Needed to make the microphone bar rise when you speak. The audio is never recorded or sent.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Needed to control the volume of each app with the knobs. The audio is never recorded or sent.</string>
+</dict></plist>
+PLIST
+# With a certificate, macOS keeps the permissions you granted when you rebuild. Without one, it asks again.
+ID=${SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID/{print $2; exit}')}
+codesign --force --sign "${ID:--}" "$APP"
+if [[ "$1" == "--install" ]]; then
+  pgrep -f "Stream 100.app/Contents/MacOS/Stream100" >/dev/null && { echo "Quit Stream 100 first, then run this again."; exit 1; }
+  rm -rf "/Applications/$APP"; cp -R "$APP" /Applications/; APP="/Applications/$APP"
+fi
+echo "Done: $APP"
