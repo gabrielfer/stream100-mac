@@ -69,6 +69,8 @@ final class Route {
     private let shared = UnsafeMutablePointer<Float>.allocate(capacity: 4)
     private var tap = AudioObjectID(0), aggregate = AudioObjectID(0), proc: AudioDeviceIOProcID?
     private(set) var running = false, startError: OSStatus = 0
+    /// Made for an output that changed: it only keeps the app silent until the new route takes over.
+    var stale = false
     // Blocks of sound delivered: if this stops growing while the app plays, the route is stuck.
     private let blocks = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
     private var lastBlocks: UInt64 = 0, movedAt = Date()
@@ -476,9 +478,15 @@ final class AudioEngine: ObservableObject {
         if list != apps { apps = list }
         updateRoutes(); onChange?()
     }
-    private func rebuild() { routedOutput = output; routes = [:]; systemRoute = nil; stopAt = [:]; refreshApps() }
+    /// The old routes stay until their replacements exist. Dropping them first would let every app play at full volume meanwhile.
+    private func rebuild() {
+        let start = Date(), count = routes.count
+        routedOutput = output; routes.values.forEach { $0.stale = true }; systemRoute = nil; stopAt = [:]; refreshApps()
+        if count > 0 { SoundLog.add("output is \(CA.string(output, kAudioObjectPropertyName) ?? "?") at \(Int(outputRate)) Hz, \(routes.values.filter { !$0.stale }.count) of \(count) apps reconnected in \(Int(Date().timeIntervalSince(start) * 1000)) ms") }
+    }
     private func updateRoutes() {
-        guard permission, !outputUID.isEmpty else { routes = [:]; systemRoute = nil; return }
+        guard permission else { routes = [:]; systemRoute = nil; return }
+        guard !outputUID.isEmpty else { return }   // between two outputs: what exists keeps the apps silent
         let byID = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
         for id in routes.keys where byID[id] == nil || !needsRoute(id) { routes[id] = nil }
         for a in apps where needsRoute(a.id) { route(a) }
@@ -492,9 +500,10 @@ final class AudioEngine: ObservableObject {
     private func route(_ a: AudioApp) {
         // Only starts controlling the sound when the volume leaves 100%; after that it stays, to avoid clicks.
         let g = effectiveGain(a.id), mix = g != 1 || (routes[a.id]?.mix ?? false)
-        if routes[a.id]?.objects != a.objects || routes[a.id]?.mix != mix {
-            routes[a.id] = nil
-            routes[a.id] = Route(objects: a.objects, mix: mix, outputUID: outputUID, gain: g)
+        if routes[a.id]?.objects != a.objects || routes[a.id]?.mix != mix || routes[a.id]?.stale == true {
+            if let new = Route(objects: a.objects, mix: mix, outputUID: outputUID, gain: g) { routes[a.id] = new }
+            else if (failures[a.id]?.count ?? 0) >= 3 { routes[a.id] = nil }   // it will not work: better loud than silent for good
+            else { routes[a.id]?.stale = true }
         }
         routes[a.id]?.gain = g
         if a.playing { stopAt[a.id] = nil; routes[a.id]?.start() } else { stopSoon(a.id, routes[a.id]) }
@@ -528,7 +537,7 @@ final class AudioEngine: ObservableObject {
             let n = (wait?.count ?? 0) + 1
             failures[a.id] = (n, Date().addingTimeInterval([4, 10, 30, 60][min(n, 4) - 1]))   // trying too often disturbs a Bluetooth headset
             if n <= 3 || n % 20 == 0 { SoundLog.add("\(a.name): \(problem), restarting (\(n))") }
-            routes[a.id] = nil; route(a)
+            routes[a.id]?.stale = true; route(a)
         }
         if let s = systemRoute, apps.contains(where: \.playing) {
             if s.running, s.stalledFor() < 1.5 { failures[""] = nil }
