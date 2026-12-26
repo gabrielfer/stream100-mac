@@ -126,3 +126,18 @@ final class ShortcutTests: XCTestCase {
                              (" spotify:album:1 ", "spotify:album:1"), ("https://example.com/playlist/1", nil), ("https://open.spotify.com/", nil), ("", nil)] as [(String, String?)] { XCTAssertEqual(SpotifyControl.uri(link), want, link) }
     }
 }
+
+/// The arrow keys on the copy of the device screen: a row of knobs, and a button below each one.
+final class SlotTests: XCTestCase {
+    func testArrowsStayOnTheDevice() {
+        XCTAssertEqual(Slot.dial(1).moved(.right), .dial(2))
+        XCTAssertEqual(Slot.dial(3).moved(.right), .dial(3))
+        XCTAssertEqual(Slot.dial(0).moved(.left), .dial(0))
+        XCTAssertEqual(Slot.dial(2).moved(.down), .button(2))
+        XCTAssertEqual(Slot.dial(2).moved(.up), .dial(2))
+        XCTAssertEqual(Slot.button(2).moved(.up), .dial(2))
+        XCTAssertEqual(Slot.button(2).moved(.down), .button(2))
+        XCTAssertEqual(Slot.button(0).moved(.left), .button(0))
+        XCTAssertEqual(Slot.button(2).moved(.right), .button(3))
+    }
+}

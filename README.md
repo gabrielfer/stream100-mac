@@ -39,6 +39,8 @@ open "/Applications/Stream 100.app"
 
 No driver is needed. If you have an Apple Development certificate, the script uses it and macOS remembers the permissions between builds. Without one, macOS may ask for them again after each build.
 
+The window also works from the keyboard: Tab moves between its parts, the arrow keys pick a knob or a button on the copy of the screen, and Return uses the control picked in the list. To reach every button and slider with Tab, turn on Keyboard navigation in System Settings > Keyboard.
+
 Closing the window (⌘W) takes the app out of the Dock, but the device keeps working. To get the window back, open the app again, from Spotlight for example, or use its menu bar icon. ⌘Q quits the app and turns the device off.
 
 ## Permissions

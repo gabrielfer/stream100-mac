@@ -1,7 +1,21 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum Slot: Hashable { case dial(Int), button(Int) }
+enum Slot: Hashable {
+    case dial(Int), button(Int)
+    /// The next one in that direction. On the device, each knob has a button below it.
+    func moved(_ d: MoveCommandDirection) -> Slot {
+        switch (self, d) {
+        case (.dial(let i), .left): .dial(max(0, i - 1))
+        case (.dial(let i), .right): .dial(min(3, i + 1))
+        case (.dial(let i), .down): .button(i)
+        case (.button(let i), .left): .button(max(0, i - 1))
+        case (.button(let i), .right): .button(min(3, i + 1))
+        case (.button(let i), .up): .dial(i)
+        default: self
+        }
+    }
+}
 
 /// A palette item, dragged as JSON text.
 enum PaletteItem: Codable, Hashable {
@@ -70,6 +84,11 @@ struct ContentView: View {
     @State private var slot: Slot = .dial(0)
     @State private var confirmProfile = false
     @State private var confirmPage = false
+    @State private var picked: UUID?   // in the palette, with the arrow keys
+    @State private var byKeyboard = false
+    @State private var keys: Any?
+    @FocusState private var focus: Area?
+    private enum Area { case palette, panel }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -79,7 +98,7 @@ struct ContentView: View {
                 if !c.audio.permission { permissionBanner }
                 if let mic = c.audio.strayMic { strayMicBanner(mic) }
                 Spacer(minLength: 0)
-                PanelView(slot: $slot, assign: assign)
+                PanelView(slot: $slot, showFocus: byKeyboard && focus == .panel, assign: assign).focused($focus, equals: .panel)
                 pages
                 brightness
                 Spacer(minLength: 0)
@@ -89,6 +108,14 @@ struct ContentView: View {
         }
         .frame(minWidth: 1070, minHeight: 630)
         .background(.theme(Theme.window))
+        .onAppear {
+            // Not on the list, where a key typed as the window opens could change a knob.
+            DispatchQueue.main.async { focus = .panel }
+            // The place of the keyboard only shows while the keyboard is in use, not after a click.
+            keys = keys ?? NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { byKeyboard = $0.type == .keyDown; if !byKeyboard { picked = nil }; return $0 }
+        }
+        .onDisappear { if let keys { NSEvent.removeMonitor(keys) }; keys = nil }
+        .onChange(of: focus) { picked = focus == .palette && byKeyboard ? picked ?? palette[0].1[0].id : nil }
         .toolbarBackground(.theme(Theme.window), for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -128,11 +155,11 @@ struct ContentView: View {
         }.padding(12).background(.theme(Theme.card), in: RoundedRectangle(cornerRadius: 10))
     }
     private var sidebar: some View {
-        List {
+        List(selection: $picked) {
             ForEach(palette, id: \.0) { group in
                 Section {
                     ForEach(group.1) { e in
-                        HStack(spacing: 8) { Image(systemName: e.symbol).foregroundStyle(.theme(Theme.soft)).frame(width: 24); Text(e.name).foregroundStyle(.theme(Theme.ink)) }
+                        PaletteRow(entry: e, picked: picked == e.id)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { use(e.item) }
                             .onTapGesture { use(e.item) }
@@ -141,7 +168,11 @@ struct ContentView: View {
                     }
                 } header: { Text(group.0).foregroundStyle(.theme(Theme.soft)) }
             }
-        }.listStyle(.sidebar).scrollContentBackground(.hidden).background(.theme(Theme.side))
+        }.listStyle(.sidebar).scrollContentBackground(.hidden).background(.theme(Theme.side)).focused($focus, equals: .palette)
+            .onKeyPress(.return) {
+                guard let e = palette.flatMap(\.1).first(where: { $0.id == picked }) else { return .ignored }
+                use(e.item); return .handled
+            }
     }
     private var brightness: some View {
         HStack(spacing: 10) {
@@ -182,10 +213,23 @@ struct ContentView: View {
     }
 }
 
-/// A replica of the device's screen: clickable, and accepts dragged items.
+private struct PaletteRow: View {
+    let entry: PaletteEntry, picked: Bool
+    @Environment(\.controlActiveState) private var active
+    var body: some View {
+        let onAccent = picked && active == .key   // in the background, macOS paints the picked row gray
+        HStack(spacing: 8) {
+            Image(systemName: entry.symbol).foregroundStyle(.theme(onAccent ? Theme.onAccent : Theme.soft)).frame(width: 24)
+            Text(entry.name).foregroundStyle(.theme(onAccent ? Theme.onAccent : Theme.ink))
+        }
+    }
+}
+
+/// A replica of the device's screen: clickable, and accepts dragged items. The arrow keys move the selection.
 struct PanelView: View {
     @EnvironmentObject var c: Controller
     @Binding var slot: Slot
+    let showFocus: Bool
     let assign: (PaletteItem, Slot) -> Void
     var body: some View {
         VStack(spacing: 0) {
@@ -200,6 +244,7 @@ struct PanelView: View {
         .environment(\.colorScheme, .dark)   // like the device, whatever the Mac uses
         .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.4)))
         .frame(maxWidth: 580)
+        .focusable().focusEffectDisabled().onMoveCommand { slot = slot.moved($0) }
     }
     @ViewBuilder private var background: some View {
         if let p = c.profile.backgroundImage, let i = NSImage(contentsOfFile: p) { Image(nsImage: i).resizable().scaledToFill() }
@@ -208,6 +253,7 @@ struct PanelView: View {
     private func cell<V: View>(_ s: Slot, _ name: String, @ViewBuilder _ v: () -> V) -> some View {
         v().frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
             .background(slot == s ? Color.white.opacity(0.14) : .clear)
+            .overlay { if showFocus, slot == s { RoundedRectangle(cornerRadius: 8).strokeBorder(.theme(Theme.accent), lineWidth: 3).padding(3) } }
             .onTapGesture { slot = s }
             .dropDestination(for: String.self) { items, _ in guard let i = items.first.flatMap(PaletteItem.init(json:)) else { return false }; assign(i, s); return true }
             .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityAddTraits(.isButton).accessibilityAction { slot = s }
