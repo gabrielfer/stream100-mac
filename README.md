@@ -24,7 +24,7 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 - macOS 14.4 or later
 - Xcode 16 or later, to build it
 
-It has been built and used on one Apple Silicon Mac with macOS 27. Other versions and Intel Macs should work but have not been tested.
+It has been used on one Apple Silicon Mac with macOS 27. GitHub also builds it and runs the tests on macOS 15 and 26, without the device. Intel Macs should work but have not been tested.
 
 ## Install
 
@@ -58,7 +58,7 @@ The app has no analytics and no account. Sound is processed in memory and never 
 
 ## Known limits
 
-- **Less tested:** OBS (only against a simulated OBS server), Spotify playlists, sleep and wake. The button that mutes you on Discord has only been used with Discord in Portuguese.
+- **Less tested:** OBS (only against a simulated OBS server), and next, previous and playlists on Spotify. The button that mutes you on Discord has only been used with Discord in Portuguese.
 - **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the microphone Discord is using, because it can't confirm the result. If you quit Stream 100 in that state, the microphone stays muted; open it again and press the button.
 - **Bluetooth headsets:** if the headset's own microphone is the Mac's main one, macOS switches it to call mode whenever an app listens to it, and all sound gets worse or cuts for a moment. macOS also picks that microphone by itself every time the headset connects. Turn on **Settings > Never use a Bluetooth microphone** and Stream 100 goes back to the last microphone you used.
 - **Volume above 100%** is not available for apps.
@@ -78,7 +78,7 @@ The app also uses two private macOS frameworks, for media keys and for checking 
 
 `swift test` checks what does not need the device: what is sent to the screen, reading its knobs and buttons, saved settings, volume and mute rules, and OBS against a simulated server. It needs Xcode, changes no sound and touches no microphone. GitHub runs it on every push.
 
-Sound, Discord, Spotify and the device itself are still tested by hand.
+Sound, Discord, Spotify and the device itself are still tested by hand. [docs/status.md](docs/status.md) lists what is done and what is left.
 
 ## Credits
 

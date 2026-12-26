@@ -37,8 +37,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSAudioCaptureUsageDescription</key><string>Needed to control the volume of each app with the knobs. The audio is never recorded or sent.</string>
 </dict></plist>
 PLIST
-# With a certificate, macOS keeps the permissions you granted when you rebuild. Without one, it asks again.
-ID=${SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID/{print $2; exit}')}
+# With a certificate, macOS keeps the permissions you granted when you rebuild. Without one, or with another one, it asks again.
+# So the order is fixed: Apple Development first, even on a Mac that also has a Developer ID.
+ID=${SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development/ && !a {a=$2} /Developer ID Application/ && !d {d=$2} END {print a ? a : d}')}
 codesign --force --sign "${ID:--}" "$APP"
 if [[ "$1" == "--install" ]]; then
   pgrep -f "Stream 100.app/Contents/MacOS/Stream100" >/dev/null && { echo "Quit Stream 100 first, then run this again."; exit 1; }
