@@ -27,6 +27,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>14.4</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Needed to make the microphone bar rise when you speak. The audio is never recorded or sent.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Needed for the Spotify buttons.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Needed to control the volume of each app with the knobs. The audio is never recorded or sent.</string>
 </dict></plist>
 PLIST

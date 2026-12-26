@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Main {
     static func main() { let a = CommandLine.arguments
-        if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
+        if a.contains("--test-logic") { AudioSelfTest.logic() } else if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
 }
 struct Stream100App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -37,6 +37,7 @@ struct MenuContent: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Text(c.connected ? "Stream 100 connected" : "Stream 100 disconnected")
+        if let mic = c.audio.strayMic { Text("Discord is listening to \(mic)"); Button("Reopen Discord") { SystemActions.reopen(DiscordMute.bundleID) } }
         Divider()
         Picker("Profile", selection: Binding(get: { c.config.active }, set: { c.select(profile: $0) })) {
             ForEach(c.config.profiles) { Text($0.name).tag($0.id) }
@@ -71,6 +72,7 @@ struct SettingsView: View {
                     Picker("Sensitivity", selection: $c.config.settings.step) { Text("Fine").tag(1.0); Text("Normal").tag(2.0); Text("Fast").tag(4.0) }
                 }
                 Section("Microphone") {
+                    Toggle("Warn when Discord uses another microphone", isOn: $c.config.settings.warnDiscordMic)
                     Toggle("Never use a Bluetooth microphone", isOn: $c.config.settings.avoidBluetoothMic)
                     Text("macOS picks a headset’s microphone when it connects, and all sound gets worse while an app listens to it. With this on, Stream 100 goes back to the last microphone you used, or to another external or built-in one.").font(.caption).foregroundStyle(.secondary)
                 }

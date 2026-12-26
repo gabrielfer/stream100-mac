@@ -10,6 +10,9 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 
 - **Knobs:** system volume, microphone, one or more apps, the app in front, all other apps, or an OBS source. Press a knob to mute it.
 - **Buttons:** mute (microphone, one channel, system, everything), mute yourself on Discord, hold to mute, hold to talk, solo a channel, play/pause and tracks, pages and profiles, keyboard shortcuts, open an app, file or website, turn off the screen, and OBS actions.
+- **Spotify:** play/pause, next, previous, shuffle, repeat, or start a playlist, with the Spotify app on this Mac. No login.
+- **Crossfader:** one knob between two apps. Turning it one way lowers the other app; pressing it goes back to the middle.
+- **Discord microphone warning:** Discord sometimes keeps listening to an old microphone while its menu shows the right one. Stream 100 tells you when that happens.
 - **Screen:** icons, names, volume and live sound level for each knob, with your own colors, icons and background.
 - **Microphone bar:** follows the Mac's main microphone. While any app is using a microphone, the bar rises and the icon turns green when you speak, even if you are muted on Discord.
 - **Pages and profiles:** as many layouts as you want.
@@ -45,6 +48,7 @@ macOS asks for these when they are needed. Each one is optional, and only the fe
 | System audio recording | Changing the volume of each app |
 | Microphone | The microphone level bar |
 | Accessibility | Muting yourself on Discord, and keyboard shortcuts |
+| Automation (Spotify) | The Spotify buttons |
 
 ## Privacy
 
@@ -53,10 +57,10 @@ The app has no analytics and no account. Sound is processed in memory and never 
 ## Known limits
 
 - **Less tested:** OBS, keyboard shortcuts, sleep and wake.
-- **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the microphone Discord is using, because it can't confirm the result.
+- **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the microphone Discord is using, because it can't confirm the result. If you quit Stream 100 in that state, the microphone stays muted; open it again and press the button.
 - **Bluetooth headsets:** if the headset's own microphone is the Mac's main one, macOS switches it to call mode whenever an app listens to it, and all sound gets worse or cuts for a moment. macOS also picks that microphone by itself every time the headset connects. Turn on **Settings > Never use a Bluetooth microphone** and Stream 100 goes back to the last microphone you used.
 - **Volume above 100%** is not available for apps.
-- **Not included** from the Windows software: Spotify, Twitch, Streamlabs, Philips Hue, Discord member volumes, voice effects and crossfader.
+- **Not included** from the Windows software: Twitch, Streamlabs, Philips Hue, Discord member volumes, voice effects, and liking a song on Spotify.
 - When the app closes, every app goes back to its own full volume.
 
 ## How it works
@@ -66,7 +70,7 @@ The app has no analytics and no account. Sound is processed in memory and never 
 - `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps.
 - `Sources/s100test`: a small command-line test for the device (`swift run s100test`).
 
-The app also uses two private macOS frameworks, for media keys and for checking the audio permission, so it can't go on the App Store and a future macOS update may break those parts. Code comments are in Portuguese.
+The app also uses two private macOS frameworks, for media keys and for checking the audio permission, so it can't go on the App Store and a future macOS update may break those parts.
 
 ## Credits
 

@@ -3,6 +3,28 @@ import CoreAudio
 
 /// `--test-audio`: plays a quiet tone in a separate process and measures what comes out at different gains.
 enum AudioSelfTest {
+    /// `--test-logic`: checks the parts that need no device and no sound.
+    static func logic() {
+        var bad = 0
+        func check(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAILED:", what) } }
+        for top in [0.3, 1.0] { for i in 0...100 {
+            let x = Double(i) / 100, v = Crossfade.volumes(at: x, level: top)
+            check("crossfade \(x) at \(top)", abs(Crossfade.position(v.0, v.1) - x) < 1e-9 && abs(max(v.0, v.1) - top) < 1e-9)
+        } }
+        check("crossfade ends", Crossfade.volumes(at: 0, level: 1) == (1, 0) && Crossfade.volumes(at: 1, level: 1) == (0, 1) && Crossfade.volumes(at: 0.5, level: 1) == (1, 1))
+        check("crossfade from silence", Crossfade.position(0, 0) == 0.5)
+        for (link, want) in [("https://open.spotify.com/playlist/37i9dQ?si=abc", "spotify:playlist:37i9dQ"), ("https://open.spotify.com/intl-pt/track/11dF", "spotify:track:11dF"), ("spotify:album:1", "spotify:album:1"), (" spotify:album:1 ", "spotify:album:1"), ("https://example.com/playlist/1", nil), ("", nil)] as [(String, String?)] {
+            check("link \(link)", SpotifyControl.uri(link) == want)
+        }
+        let a = AppRef(bundleID: "a", name: "A")
+        for t in [DialTarget.crossfade(nil, nil), .crossfade(a, nil), .crossfade(nil, a), .crossfade(a, a), .system, .apps([a])] {
+            check("saving \(t)", (try? JSONDecoder().decode(DialTarget.self, from: JSONEncoder().encode(t))) == t)
+        }
+        for b in [ButtonAction.spotify(.playPause), .spotify(.play("x")), .obs(.scene("s")), .goToPage(nil)] {
+            check("saving \(b)", (try? JSONDecoder().decode(ButtonAction.self, from: JSONEncoder().encode(b))) == b)
+        }
+        print(bad == 0 ? "all checks passed" : "\(bad) failed"); if bad > 0 { exit(1) }
+    }
     /// `--measure <seconds>`: measures the sound each process makes, without changing anything. `--series` also prints every reading.
     static func meter() {
         setvbuf(stdout, nil, _IOLBF, 0)

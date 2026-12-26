@@ -20,6 +20,8 @@ enum DialTarget: Codable, Hashable {
     case none, system, microphone, foreground, others
     case apps([AppRef])
     case obs(String)
+    /// One knob between two apps: all the way left only the first plays, all the way right only the second.
+    case crossfade(AppRef?, AppRef?)
 
     var title: String {
         switch self {
@@ -30,6 +32,7 @@ enum DialTarget: Codable, Hashable {
         case .others: "Other apps"
         case .apps(let a): a.count == 1 ? a[0].name : a.isEmpty ? "Apps" : "\(a.count) apps"
         case .obs(let n): n.isEmpty ? "OBS" : n
+        case .crossfade(let a, let b): a == nil || b == nil ? "Crossfader" : "\(a!.name) | \(b!.name)"
         }
     }
     var symbol: String {
@@ -41,7 +44,21 @@ enum DialTarget: Codable, Hashable {
         case .others: "square.stack.3d.up.fill"
         case .apps: "app.fill"
         case .obs: "record.circle"
+        case .crossfade: "arrow.left.and.right"
         }
+    }
+}
+
+/// The crossfader has no volume of its own: its position comes from the volumes of the two apps, so it is always
+/// right even if another knob changes one of them. In the middle, both play at the same level.
+enum Crossfade {
+    static func position(_ a: Double, _ b: Double) -> Double {
+        let top = max(a, b); if top <= 0 { return 0.5 }
+        return a >= b ? b / top / 2 : 1 - a / top / 2
+    }
+    static func volumes(at x: Double, level: Double) -> (Double, Double) {
+        let top = level > 0 ? level : 1
+        return (top * min(1, 2 * (1 - x)), top * min(1, 2 * x))
     }
 }
 
@@ -59,6 +76,7 @@ enum ButtonAction: Codable, Hashable {
     case hotkey(Hotkey), launch(String), url(String)
     case screenOff
     case obs(OBSAction)
+    case spotify(SpotifyAction)
 
     var title: String {
         switch self {
@@ -91,6 +109,15 @@ enum ButtonAction: Codable, Hashable {
             case .toggleVirtualCam: "Virtual camera"
             case .saveReplay: "Save replay"
             }
+        case .spotify(let a):
+            switch a {
+            case .playPause: "Spotify"
+            case .next: "Next song"
+            case .previous: "Last song"
+            case .shuffle: "Shuffle"
+            case .repeating: "Repeat"
+            case .play: "Playlist"
+            }
         }
     }
     var symbol: String {
@@ -121,6 +148,15 @@ enum ButtonAction: Codable, Hashable {
             case .toggleRecord: "record.circle.fill"
             case .toggleVirtualCam: "web.camera.fill"
             case .saveReplay: "gobackward"
+            }
+        case .spotify(let a):
+            switch a {
+            case .playPause: "playpause.circle.fill"
+            case .next: "forward.end.fill"
+            case .previous: "backward.end.fill"
+            case .shuffle: "shuffle"
+            case .repeating: "repeat"
+            case .play: "music.note.list"
             }
         }
     }
@@ -162,6 +198,8 @@ struct Settings: Codable, Hashable {
     var showButtonLabels: Bool { get { buttonLabels ?? false } set { buttonLabels = newValue } }
     var noBluetoothMic: Bool?   // optional: old files do not have it; no value = macOS decides
     var avoidBluetoothMic: Bool { get { noBluetoothMic ?? false } set { noBluetoothMic = newValue } }
+    var discordMicWarning: Bool?   // optional: old files do not have it; no value = warn
+    var warnDiscordMic: Bool { get { discordMicWarning ?? true } set { discordMicWarning = newValue } }
     var dimAfterMinutes = 10    // 0 = never
     var dimLevel = 15
     var offWhenLocked = true
@@ -181,6 +219,7 @@ struct Config: Codable, Hashable {
     var settings = Settings()
     var appVolumes: [String: AppVolume] = [:]
     var micStandards: [String: Double]?   // per microphone: the level that counts as 100% on the knob (optional: old files do not have it)
+    var heldMic: String?                  // microphone muted in place of Discord's button, so it can still be released after a restart
     var wiredMics: [String]?              // microphones without Bluetooth used so far, most recent first
 
     static func initial() -> Config {

@@ -92,7 +92,7 @@ final class DiscordMute {
         return proc_pidpath(pid, &b, 4096) > 0 ? String(cString: b) : ""
     }
     /// Discord restarts itself while opening and macOS sometimes reports pid -1; in that case, look it up by path.
-    private static func findPID(current: pid_t) -> pid_t? {
+    static func findPID(current: pid_t) -> pid_t? {
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated }) else { return nil }
         if app.processIdentifier > 0 { return app.processIdentifier }
         guard let dir = app.bundleURL?.appendingPathComponent("Contents/MacOS/").path else { return nil }

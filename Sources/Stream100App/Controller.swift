@@ -17,8 +17,9 @@ final class Controller: ObservableObject {
     let meters = Meters()
     @Published private(set) var foreground: AppRef?
     @Published private(set) var soloDial: Int?
-    let audio: AudioEngine, obs = OBSClient(), discord = DiscordMute()
-    private var discordMic: AudioObjectID?   // microphone muted in place of Discord's button
+    let audio: AudioEngine, obs = OBSClient(), discord = DiscordMute(), spotify = SpotifyControl()
+    /// Microphone muted in place of Discord's button. Saved at once: the mute outlives the app, so forgetting it would leave the user muted.
+    private var discordMic: AudioObjectID? { didSet { if discordMic != oldValue { saveNow() } } }
     private var nextDiscordCheck = Date.distantPast
 
     private let device = Device()
@@ -48,7 +49,10 @@ final class Controller: ObservableObject {
             self.refreshPanel()
         }
         if audio.micStandards != savedMics || audio.wiredMics != savedWired { scheduleSave() }
+        if let mic = c.heldMic.flatMap(CA.device(uid:)), audio.isMuted(mic) { discordMic = mic }
         obs.onChange = { [weak self] in self?.refreshPanel() }
+        spotify.onChange = { [weak self] in self?.objectWillChange.send(); self?.refreshPanel() }
+        spotify.refresh()
         discord.onChange = { [weak self] in self?.objectWillChange.send(); self?.settleDiscord(); self?.refreshPanel() }
         for o in [audio.objectWillChange.eraseToAnyPublisher(), obs.objectWillChange.eraseToAnyPublisher()] {
             // The window does not need to redraw at every knob count.
@@ -167,10 +171,10 @@ final class Controller: ObservableObject {
         let t = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveTask = t; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: t)
     }
-    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
+    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.heldMic = discordMic.flatMap(CA.uid); c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
     private func applySettings(_ old: Settings? = nil) {
         let s = config.settings
-        audio.avoidBluetoothMic = s.avoidBluetoothMic
+        audio.avoidBluetoothMic = s.avoidBluetoothMic; audio.watchDiscordMic = s.warnDiscordMic
         obs.configure(enabled: s.obsEnabled, host: s.obsHost, port: s.obsPort)
         if let old, old.brightness != s.brightness { lastInput = Date(); forcedOff = false; updateScreen() }   // light up so the change can be seen
         if old?.brightness != s.brightness || old?.dimLevel != s.dimLevel { sendBrightness() }
@@ -198,8 +202,9 @@ final class Controller: ObservableObject {
         switch t {
         case .apps(let a): return a.map(\.bundleID)
         case .foreground: return foreground.map { [$0.bundleID] } ?? []
+        case .crossfade(let a, let b): return [a, b].compactMap { $0?.bundleID }
         case .others:
-            let named = Set(profile.pages.flatMap(\.dials).flatMap { d -> [String] in if case .apps(let a) = d.target { return a.map(\.bundleID) }; return [] })
+            let named = Set(profile.pages.flatMap(\.dials).flatMap { d -> [String] in switch d.target { case .apps, .crossfade: appIDs(d.target); default: [] } })
             return audio.apps.filter { $0.regular && !named.contains($0.id) }.map(\.id)
         default: return []
         }
@@ -211,6 +216,10 @@ final class Controller: ObservableObject {
         case .system: return (audio.systemVolume, audio.systemMuted, audio.systemAdjustable)
         case .microphone: return (audio.micVolume, audio.micMuted, true)
         case .obs(let n): let v = obs.volumes[n]; return (v?.volume ?? 0, v?.muted ?? false, v != nil)
+        case .crossfade(let a, let b):
+            guard let a, let b else { return (0.5, false, false) }
+            let v = audio.volume(a.bundleID), w = audio.volume(b.bundleID)
+            return (Crossfade.position(v.volume, w.volume), v.muted && w.muted, audio.permission)
         case .apps, .foreground, .others:
             let v = appIDs(t).map(audio.volume)
             return (v.first?.volume ?? 1, !v.isEmpty && v.allSatisfy(\.muted), audio.permission && !v.isEmpty)
@@ -223,6 +232,10 @@ final class Controller: ObservableObject {
         case .system: audio.setSystem(volume: v)
         case .microphone: audio.setMic(volume: v)
         case .obs(let n): obs.set(n, volume: v)
+        case .crossfade(let a, let b):
+            guard let a = a?.bundleID, let b = b?.bundleID else { return }
+            let (x, y) = Crossfade.volumes(at: v, level: max(audio.volume(a).volume, audio.volume(b).volume))
+            for (id, new) in [(a, x), (b, y)] { audio.set(id, AppVolume(volume: new, muted: audio.volume(id).muted && new <= audio.volume(id).volume)) }
         case .apps, .foreground, .others: for id in appIDs(t) { audio.set(id, AppVolume(volume: v, muted: audio.volume(id).muted && v <= audio.volume(id).volume)) }
         }
     }
@@ -233,6 +246,7 @@ final class Controller: ObservableObject {
         case .system: audio.setSystem(muted: m)
         case .microphone: audio.setMic(muted: m)
         case .obs(let n): obs.toggleMute(n)
+        case .crossfade: setVolume(i, 0.5)   // pressing it goes back to the middle
         case .apps, .foreground, .others: for id in appIDs(t) { audio.set(id, AppVolume(volume: audio.volume(id).volume, muted: m)) }
         }
     }
@@ -311,6 +325,7 @@ final class Controller: ObservableObject {
         case .url(let u): if !u.isEmpty { SystemActions.open(link: u) }
         case .screenOff: forcedOff = true; updateScreen()
         case .obs(let o): obs.run(o)
+        case .spotify(let s): spotify.run(s)
         }
     }
     func isActive(_ a: ButtonAction) -> Bool {
@@ -321,6 +336,8 @@ final class Controller: ObservableObject {
         case .muteSystem: audio.systemMuted
         case .muteAll: audio.systemMuted && audio.micMuted
         case .solo(let i): soloDial == i
+        case .spotify(.shuffle): spotify.shuffling
+        case .spotify(.repeating): spotify.repeating
         case .obs(.toggleStream): obs.streaming
         case .obs(.toggleRecord): obs.recording
         case .obs(.scene(let s)): obs.scene == s && obs.connected
@@ -396,9 +413,9 @@ final class Controller: ObservableObject {
         for i in 0..<4 {
             let d = page.dials[i], s = state(i)
             let percent = percentUntil[i].map { $0 > Date() } ?? false
-            label(&quick, 0, i, d.target == .none ? "" : percent ? "\(Int((s.volume * 100).rounded()))%" : s.muted ? "Muted" : dialLabel(i), s.muted && !percent ? .systemRed : .white)
+            label(&quick, 0, i, d.target == .none ? "" : percent ? volumeText(i) : s.muted ? "Muted" : stray(i) ? "Discord mic?" : dialLabel(i), percent ? .white : s.muted ? .systemRed : stray(i) ? .systemOrange : .white)
             let talking = d.target == .microphone && meters.speaking
-            icon(&quick, 0, i, "\(dialIconKey(i))|\(s.muted)|\(s.available)|\(talking)") { dialIcon(i, muted: s.muted, talking: talking) }
+            icon(&quick, 0, i, "\(dialIconKey(i))|\(s.muted)|\(s.available)|\(talking)|\(stray(i))") { dialIcon(i, muted: s.muted, talking: talking) }
             let b = page.buttons[i], on = isActive(b.action)
             label(&quick, 1, i, b.action == .none || !config.settings.showButtonLabels ? "" : buttonLabel(i), on ? .systemRed : .white)
             icon(&quick, 1, i, "\(b.action)|\(b.iconPath ?? "")|\(on)") { buttonIcon(i, active: on) }
@@ -416,6 +433,13 @@ final class Controller: ObservableObject {
         guard shownIcon[n] != key else { return }
         guard out.count < Self.frameLimit else { dirty = true; return }
         shownIcon[n] = key; out += Panel.icon(row: row, slot: i, make())
+    }
+    /// The microphone knob warns when Discord is listening to some other microphone.
+    func stray(_ i: Int) -> Bool { page.dials[i].target == .microphone && audio.strayMic != nil }
+    func volumeText(_ i: Int) -> String {
+        let percent = { (v: Double) in Int((v * 100).rounded()) }
+        if case .crossfade(let a?, let b?) = page.dials[i].target { return "\(percent(audio.volume(a.bundleID).volume)) | \(percent(audio.volume(b.bundleID).volume))" }
+        return "\(percent(state(i).volume))%"
     }
     func dialLabel(_ i: Int) -> String {
         let d = page.dials[i]
@@ -449,6 +473,7 @@ final class Controller: ObservableObject {
     private func dialIcon(_ i: Int, muted: Bool, talking: Bool) -> CGImage? {
         let t = page.dials[i].target; if t == .none { return nil }
         if let img = dialImage(i) { return draw32(img, alpha: muted ? 0.35 : 1) }
+        if stray(i), !muted { return symbol("exclamationmark.triangle.fill", .systemOrange) }
         return symbol(muted ? (t == .microphone ? "mic.slash.fill" : "speaker.slash.fill") : t.symbol, muted ? .systemRed : talking ? .systemGreen : .white)
     }
     private func buttonIcon(_ i: Int, active: Bool) -> CGImage? {
@@ -496,7 +521,10 @@ final class Controller: ObservableObject {
         var any = false, shown = [Double](repeating: 0, count: 4)
         for i in 0..<4 {
             let t = page.dials[i].target
-            let raw: (Float, Float) = t == .system ? p.system : appIDs(t).reduce((0, 0)) { a, id in let v = p.apps[id] ?? (0, 0); return (max(a.0, v.0), max(a.1, v.1)) }
+            let raw: (Float, Float)
+            if case .crossfade(let a?, let b?) = t {   // left bar = first app, right bar = second app
+                let l = p.apps[a.bundleID] ?? (0, 0), r = p.apps[b.bundleID] ?? (0, 0); raw = (max(l.0, l.1), max(r.0, r.1))
+            } else { raw = t == .system ? p.system : appIDs(t).reduce((0, 0)) { a, id in let v = p.apps[id] ?? (0, 0); return (max(a.0, v.0), max(a.1, v.1)) } }
             let new = t == .microphone ? (mic, mic) : (db(raw.0), db(raw.1))
             peaks[i] = (max(new.0, peaks[i].0 - 0.07), max(new.1, peaks[i].1 - 0.07))
             holds[i] = (max(peaks[i].0, holds[i].0 - 0.015), max(peaks[i].1, holds[i].1 - 0.015))

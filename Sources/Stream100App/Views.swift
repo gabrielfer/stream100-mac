@@ -17,6 +17,7 @@ private let palette: [(String, [PaletteEntry])] = [
         .init(item: .dial(.apps([])), name: "One or more apps", symbol: "app.fill"),
         .init(item: .dial(.foreground), name: "Focused app", symbol: "macwindow"),
         .init(item: .dial(.others), name: "All other apps", symbol: "square.stack.3d.up.fill"),
+        .init(item: .dial(.crossfade(nil, nil)), name: "Crossfader (two apps)", symbol: "arrow.left.and.right"),
         .init(item: .dial(.obs("")), name: "OBS audio source", symbol: "record.circle"),
     ]),
     ("Sound", [
@@ -46,6 +47,14 @@ private let palette: [(String, [PaletteEntry])] = [
         .init(item: .button(.launch("")), name: "Open app or file", symbol: "arrow.up.forward.app.fill"),
         .init(item: .button(.url("")), name: "Open website", symbol: "globe"),
     ]),
+    ("Spotify", [
+        .init(item: .button(.spotify(.playPause)), name: "Play/Pause Spotify", symbol: "playpause.circle.fill"),
+        .init(item: .button(.spotify(.next)), name: "Next song", symbol: "forward.end.fill"),
+        .init(item: .button(.spotify(.previous)), name: "Previous song", symbol: "backward.end.fill"),
+        .init(item: .button(.spotify(.shuffle)), name: "Shuffle", symbol: "shuffle"),
+        .init(item: .button(.spotify(.repeating)), name: "Repeat", symbol: "repeat"),
+        .init(item: .button(.spotify(.play(""))), name: "Play a playlist or song", symbol: "music.note.list"),
+    ]),
     ("OBS", [
         .init(item: .button(.obs(.scene(""))), name: "Switch scene", symbol: "rectangle.on.rectangle.fill"),
         .init(item: .button(.obs(.toggleStream)), name: "Start/stop streaming", symbol: "dot.radiowaves.left.and.right"),
@@ -68,6 +77,7 @@ struct ContentView: View {
             Divider()
             VStack(spacing: 16) {
                 if !c.audio.permission { permissionBanner }
+                if let mic = c.audio.strayMic { strayMicBanner(mic) }
                 Spacer(minLength: 0)
                 PanelView(slot: $slot, assign: assign)
                 pages
@@ -105,6 +115,15 @@ struct ContentView: View {
             Button("Allow") { c.audio.requestPermission() }.buttonStyle(.borderedProminent)
             Button("System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
         }.padding(12).background(.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+    }
+    private func strayMicBanner(_ mic: String) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("Discord is listening to \(mic), not to \(c.audio.micName). If Discord’s menu shows the right microphone, it is stuck and only reopening it helps.").font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Reopen Discord") { SystemActions.reopen(DiscordMute.bundleID) }.help("If you are in a call, you leave it and have to join again.")
+            Button("Don’t Warn") { c.config.settings.warnDiscordMic = false }.help("You can turn the warning back on in Settings.")
+        }.padding(12).background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
     }
     private var sidebar: some View {
         List {
@@ -206,7 +225,7 @@ struct PanelView: View {
                         Rectangle().fill(s.muted ? .gray : .white).frame(width: 3, height: max(2, g.size.height * s.volume))
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
-                Text(d.target == .none ? " " : s.muted ? "Muted" : s.available ? "\(Int((s.volume * 100).rounded()))%" : "unavailable").font(.caption2.monospacedDigit()).foregroundStyle(s.muted ? .red : .secondary)
+                Text(d.target == .none ? " " : s.muted ? "Muted" : s.available ? c.volumeText(i) : "unavailable").font(.caption2.monospacedDigit()).foregroundStyle(s.muted ? .red : .secondary)
             }.padding(.vertical, 12)
         }
     }
@@ -262,6 +281,10 @@ struct Inspector: View {
             LabeledContent("Controls", value: d.target.title)
             switch d.target {
             case .apps(let chosen): appPicker(i, chosen)
+            case .crossfade(let a, let b):
+                appSlot("Left", a, not: b) { v in c.editPage { $0.dials[i].target = .crossfade(v, b) } }
+                appSlot("Right", b, not: a) { v in c.editPage { $0.dials[i].target = .crossfade(a, v) } }
+                Text("In the middle both play at the same level. Turn left to lower the second app, right to lower the first. Press the knob to go back to the middle.").font(.caption).foregroundStyle(.secondary)
             case .obs(let n):
                 Picker("Source", selection: Binding(get: { n }, set: { v in c.editPage { $0.dials[i].target = .obs(v) } })) {
                     Text("Choose…").tag(""); ForEach(options(c.obs.inputs, n), id: \.self) { Text($0).tag($0) }
@@ -282,9 +305,10 @@ struct Inspector: View {
             default: EmptyView()
             }
             if d.target != .none {
-                let s = c.state(i)
-                Slider(value: Binding(get: { s.volume }, set: { c.setVolume(i, $0) })) { Text("Volume") }.disabled(!s.available)
-                Toggle("Mute", isOn: Binding(get: { s.muted }, set: { _ in c.toggleMute(i) })).disabled(!s.available)
+                let s = c.state(i), fader = if case .crossfade = d.target { true } else { false }
+                Slider(value: Binding(get: { s.volume }, set: { c.setVolume(i, $0) })) { Text(fader ? "Balance" : "Volume") }.disabled(!s.available)
+                if fader { Button("Back to the Middle") { c.toggleMute(i) }.disabled(!s.available) }
+                else { Toggle("Mute", isOn: Binding(get: { s.muted }, set: { _ in c.toggleMute(i) })).disabled(!s.available) }
                 TextField("Name on screen", text: Binding(get: { d.label }, set: { v in c.editPage { $0.dials[i].label = v } }), prompt: Text(c.dialLabel(i)))
                 ColorPicker("Bar color", selection: Binding(get: { d.color.color }, set: { v in c.editPage { $0.dials[i].color = RGB(v) } }), supportsOpacity: false)
                 file("Icon", d.iconPath) { v in c.editPage { $0.dials[i].iconPath = v } }
@@ -314,6 +338,23 @@ struct Inspector: View {
             }
         }
     }
+    /// One side of the crossfader.
+    private func appSlot(_ title: String, _ chosen: AppRef?, not other: AppRef?, _ set: @escaping (AppRef?) -> Void) -> some View {
+        LabeledContent(title) {
+            Menu(chosen?.name ?? "Choose…") {
+                ForEach(c.audio.apps.filter { $0.regular && $0.id != other?.bundleID }) { a in
+                    Button(a.playing ? "\(a.name) (playing)" : a.name) { set(AppRef(bundleID: a.id, name: a.name)) }
+                }
+                Divider()
+                Button("Choose from Applications…") {
+                    pick([.application], URL(fileURLWithPath: "/Applications")) { u in
+                        guard let id = Bundle(url: u)?.bundleIdentifier, id != other?.bundleID else { return }
+                        set(AppRef(bundleID: id, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")))
+                    }
+                }
+            }
+        }
+    }
     @ViewBuilder private func button(_ i: Int) -> some View {
         let b = c.page.buttons[i]
         let set = { (a: ButtonAction) in c.editPage { $0.buttons[i].action = a } }
@@ -335,6 +376,16 @@ struct Inspector: View {
                 if !SystemActions.canType { Button("Allow in Accessibility…") { SystemActions.askToType() } }
             case .launch(let p): file("Open", p.isEmpty ? nil : p, types: [.item, .application], from: URL(fileURLWithPath: "/Applications")) { set(.launch($0 ?? "")) }
             case .url(let u): TextField("Address", text: Binding(get: { u }, set: { set(.url($0)) }), prompt: Text("https://…"))
+            case .spotify(let a):
+                if case .play(let link) = a {
+                    TextField("Link", text: Binding(get: { link }, set: { set(.spotify(.play($0))) }), prompt: Text("https://open.spotify.com/playlist/…"))
+                    Text("In Spotify, use Share > Copy link.").font(.caption).foregroundStyle(link.isEmpty || SpotifyControl.uri(link) != nil ? Color.secondary : .red)
+                }
+                if !SpotifyControl.installed { Text("The Spotify app is not installed on this Mac.").font(.caption).foregroundStyle(.secondary) }
+                else if c.spotify.denied {
+                    Text("macOS is not letting Stream 100 control Spotify.").font(.caption).foregroundStyle(.secondary)
+                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!) }
+                } else { Text("Works in the background with the Spotify app on this Mac. macOS asks for permission the first time.").font(.caption).foregroundStyle(.secondary) }
             case .obs(.scene(let s)): Picker("Scene", selection: Binding(get: { s }, set: { set(.obs(.scene($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.scenes, s), id: \.self) { Text($0).tag($0) } }; obsHint
             case .obs(.toggleMute(let s)): Picker("Source", selection: Binding(get: { s }, set: { set(.obs(.toggleMute($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.inputs, s), id: \.self) { Text($0).tag($0) } }; obsHint
             case .obs: obsHint

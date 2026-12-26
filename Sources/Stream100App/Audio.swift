@@ -31,6 +31,7 @@ enum CA {
     static func hasInput(_ device: AudioObjectID) -> Bool { !list(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).isEmpty }
     static func devices(_ process: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [AudioObjectID] { list(process, kAudioProcessPropertyDevices, scope) }
     static func uid(_ id: AudioObjectID) -> String? { string(id, kAudioDevicePropertyDeviceUID) }
+    static func device(uid: String) -> AudioObjectID? { hardware().first { self.uid($0) == uid } }
     static func string(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String? {
         var a = address(s), n = UInt32(MemoryLayout<CFString?>.size), v: Unmanaged<CFString>?
         return AudioObjectGetPropertyData(id, &a, 0, nil, &n, &v) == noErr ? v?.takeRetainedValue() as String? : nil
@@ -202,6 +203,10 @@ final class AudioEngine: ObservableObject {
     @Published private(set) var micBluetooth = false
     /// Some program is listening to a microphone, so the voice can be measured (the Mac shows its orange dot anyway).
     @Published private(set) var micActive = false
+    /// The microphone Discord really has open, when it is not the main one. Discord's own menu can show another.
+    @Published private(set) var strayMic: String?
+    private var straySince: Date?
+    var watchDiscordMic = false { didSet { if watchDiscordMic != oldValue { checkMic() } } }
     @Published private(set) var micUsers: Set<String> = []
     @Published private(set) var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
     var onChange: (() -> Void)?
@@ -298,8 +303,16 @@ final class AudioEngine: ObservableObject {
         let wireless = Self.isBluetooth(device); if wireless != micBluetooth { micBluetooth = wireless }
         let active = !using.isEmpty || !wireless && !all.isEmpty; if active != micActive { micActive = active }
         if changed, !wireless, let uid = CA.uid(device), wiredMics.first != uid { wiredMics = Array(([uid] + wiredMics.filter { $0 != uid }).prefix(5)) }
+        findStrayMic(all.filter { $0.id == DiscordMute.bundleID }.map(\.device), main: device)
         updateMicMeter()
         return changed
+    }
+    private func findStrayMic(_ used: [AudioObjectID], main: AudioObjectID) {
+        guard watchDiscordMic, let first = used.first, !used.contains(main) else { straySince = nil; if strayMic != nil { strayMic = nil; onChange?() }; return }
+        let since = straySince ?? Date(); straySince = since
+        guard Date().timeIntervalSince(since) > 3 else { return }   // it takes a moment to follow a change
+        let name = CA.string(first, kAudioObjectPropertyName) ?? "another microphone"
+        if name != strayMic { strayMic = name; SoundLog.add("Discord is listening to \(name), not to \(micName)"); onChange?() }
     }
     private var micRaw: Double? { CA.get(input, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeInput, Float(0)).map(Double.init) }
     /// The standard volume of a microphone: the point without amplification (0 dB).

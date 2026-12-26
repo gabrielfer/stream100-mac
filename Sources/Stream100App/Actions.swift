@@ -24,6 +24,19 @@ enum SystemActions {
             e?.flags = CGEventFlags(rawValue: h.flags); e?.post(tap: .cghidEventTap)
         }
     }
+    /// Quits an app and opens it again. Discord reports pid -1 to macOS, so its process is looked up by path.
+    static func reopen(_ bundleID: String) {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        if app.processIdentifier > 0 { app.terminate() } else if let pid = DiscordMute.findPID(current: 0) { kill(pid, SIGTERM) } else { return }
+        Task { @MainActor in
+            for _ in 0..<60 where !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+            guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else { return }
+            for _ in 0..<5 {   // right after quitting, macOS may still refuse to open it
+                if (try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())) != nil { return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
     static func open(path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
     static func open(link: String) {
         guard let u = URL(string: link.contains("://") ? link : "https://" + link), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return }
