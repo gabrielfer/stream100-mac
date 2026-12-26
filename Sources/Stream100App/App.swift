@@ -116,9 +116,10 @@ struct SettingsView: View {
                 if !changed.isEmpty {
                     Section("Changed volumes") {
                         ForEach(changed, id: \.key) { id, v in
-                            LabeledContent(NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { $0.deletingPathExtension().lastPathComponent } ?? id) {
+                            let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { $0.deletingPathExtension().lastPathComponent } ?? id
+                            LabeledContent(name) {
                                 Text(v.muted ? "Muted" : "\(Int((v.volume * 100).rounded()))%").monospacedDigit()
-                                Button("Reset to 100%") { c.audio.reset(id) }
+                                Button("Reset to 100%") { c.audio.reset(id) }.accessibilityLabel("Reset \(name) to 100%")
                             }
                         }
                     }

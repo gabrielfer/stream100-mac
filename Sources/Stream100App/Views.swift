@@ -185,9 +185,9 @@ struct ContentView: View {
     private var brightness: some View {
         HStack(spacing: 10) {
             Text("Screen brightness").foregroundStyle(.theme(Theme.soft))
-            Image(systemName: "sun.min.fill").foregroundStyle(.theme(Theme.soft))
+            Image(systemName: "sun.min.fill").foregroundStyle(.theme(Theme.soft)).accessibilityHidden(true)
             Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0.rounded()) }), in: 1...100) { Text("Screen brightness") }.labelsHidden().tint(.theme(Theme.ink)).frame(width: 220)
-            Image(systemName: "sun.max.fill").foregroundStyle(.theme(Theme.soft))
+            Image(systemName: "sun.max.fill").foregroundStyle(.theme(Theme.soft)).accessibilityHidden(true)
             Text("\(c.config.settings.brightness)%").monospacedDigit().foregroundStyle(.theme(Theme.soft)).frame(width: 42, alignment: .trailing)
         }.font(.callout).padding(.top, 6).help("Saved, and applied whenever the app or the device starts")
     }
@@ -235,6 +235,7 @@ struct PanelView: View {
     @Binding var slot: Slot
     let showFocus: Bool
     let assign: (PaletteItem, Slot) -> Void
+    @Environment(\.controlActiveState) private var active
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) { ForEach(0..<4, id: \.self) { dial($0) } }.frame(height: 220)
@@ -254,17 +255,19 @@ struct PanelView: View {
         if let p = c.profile.backgroundImage, let i = NSImage(contentsOfFile: p) { Image(nsImage: i).resizable().scaledToFill() }
         else if c.profile.useBackgroundColor { c.profile.backgroundColor.color } else { Color(white: 0.11) }
     }
-    private func cell<V: View>(_ s: Slot, _ name: String, @ViewBuilder _ v: () -> V) -> some View {
+    private func cell<V: View>(_ s: Slot, _ name: String, _ value: String, @ViewBuilder _ v: () -> V) -> some View {
         v().frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
             .background(slot == s ? Color.white.opacity(0.14) : .clear)
-            .overlay { if showFocus, slot == s { RoundedRectangle(cornerRadius: 8).strokeBorder(.theme(Theme.accent), lineWidth: 3).padding(3) } }
+            .overlay { if showFocus, active == .key, slot == s { RoundedRectangle(cornerRadius: 8).strokeBorder(.theme(Theme.accent), lineWidth: 3).padding(3) } }
             .onTapGesture { slot = s }
             .dropDestination(for: String.self) { items, _ in guard let i = items.first.flatMap(PaletteItem.init(json:)) else { return false }; assign(i, s); return true }
-            .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityAddTraits(.isButton).accessibilityAction { slot = s }
+            .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(value)
+            .accessibilityAddTraits(slot == s ? [.isButton, .isSelected] : .isButton).accessibilityAction { slot = s }
     }
     private func dial(_ i: Int) -> some View {
         let d = c.page.dials[i], s = c.state(i)
-        return cell(.dial(i), "Knob \(i + 1): \(c.dialLabel(i))") {
+        let level = d.target == .none ? "" : s.muted ? "Muted" : s.available ? c.volumeText(i) : "unavailable"
+        return cell(.dial(i), "Knob \(i + 1): \(c.dialLabel(i))", level) {
             VStack(spacing: 6) {
                 icon(c.dialImage(i), s.muted ? (d.target == .microphone ? "mic.slash.fill" : "speaker.slash.fill") : d.target.symbol).opacity(d.target == .none ? 0.35 : 1)
                     .modifier(SpeakingTint(meters: c.meters, on: d.target == .microphone && !s.muted))
@@ -278,13 +281,13 @@ struct PanelView: View {
                         Rectangle().fill(s.muted ? .gray : .white).frame(width: 3, height: max(2, g.size.height * s.volume))
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
-                Text(d.target == .none ? " " : s.muted ? "Muted" : s.available ? c.volumeText(i) : "unavailable").font(.caption2.monospacedDigit()).foregroundStyle(s.muted ? .red : .secondary)
+                Text(level.isEmpty ? " " : level).font(.caption2.monospacedDigit()).foregroundStyle(s.muted ? .red : .secondary)
             }.padding(.vertical, 12)
         }
     }
     private func button(_ i: Int) -> some View {
         let b = c.page.buttons[i], on = c.isActive(b.action)
-        return cell(.button(i), "Button \(i + 1): \(c.buttonLabel(i))") {
+        return cell(.button(i), "Button \(i + 1): \(c.buttonLabel(i))", on ? "On" : "") {
             VStack(spacing: 5) {
                 icon(c.buttonImage(i), b.action.symbol).foregroundStyle(on ? .red : .white)
                 if c.config.settings.showButtonLabels { Text(b.action == .none ? "Button \(i + 1)" : c.buttonLabel(i)).font(.caption.bold()).lineLimit(1) }
@@ -319,9 +322,9 @@ struct Inspector: View {
             case .dial(let i): dial(i)
             case .button(let i): button(i)
             }
-            Section("Page") { TextField("Name", text: Binding(get: { c.page.name }, set: { v in c.editPage { $0.name = v } })) }
+            Section("Page") { TextField("Name", text: Binding(get: { c.page.name }, set: { v in c.editPage { $0.name = v } })).accessibilityLabel("Page name") }
             Section("Profile") {
-                TextField("Name", text: Binding(get: { c.profile.name }, set: { v in c.editProfile { $0.name = v } }))
+                TextField("Name", text: Binding(get: { c.profile.name }, set: { v in c.editProfile { $0.name = v } })).accessibilityLabel("Profile name")
                 Toggle("Background color", isOn: Binding(get: { c.profile.useBackgroundColor }, set: { v in c.editProfile { $0.useBackgroundColor = v } }))
                 if c.profile.useBackgroundColor { ColorPicker("Color", selection: Binding(get: { c.profile.backgroundColor.color }, set: { v in c.editProfile { $0.backgroundColor = RGB(v) } }), supportsOpacity: false) }
                 file("Background image", c.profile.backgroundImage) { v in c.editProfile { $0.backgroundImage = v } }
@@ -405,7 +408,7 @@ struct Inspector: View {
                         set(AppRef(bundleID: id, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")))
                     }
                 }
-            }
+            }.accessibilityLabel("\(title): \(chosen?.name ?? "Choose…")")
         }
     }
     @ViewBuilder private func button(_ i: Int) -> some View {
@@ -459,8 +462,9 @@ struct Inspector: View {
     private func file(_ title: String, _ path: String?, types: [UTType] = [.image], from: URL? = nil, _ set: @escaping (String?) -> Void) -> some View {
         LabeledContent(title) {
             HStack {
-                Button(path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Choose…") { pick(types, from) { set($0.path) } }.lineLimit(1)
-                if path != nil { Button { set(nil) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Remove") }
+                let name = path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Choose…"
+                Button(name) { pick(types, from) { set($0.path) } }.lineLimit(1).accessibilityLabel("\(title): \(name)")
+                if path != nil { Button { set(nil) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Remove \(title)") }
             }
         }
     }

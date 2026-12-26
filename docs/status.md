@@ -7,18 +7,17 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 ## Not tested in real use
 
 - [ ] The real OBS. Only a simulated server was used, in the tests and by hand
-- [ ] Spotify: next, previous and starting a playlist. Play/pause, shuffle and repeat worked
 - [ ] The button that mutes you on Discord, with Discord in a language other than Portuguese
-- [ ] "Open Window…" in the menu bar menu. It runs the same code as opening the app again, which was tested
 - [ ] Opening at login, after a restart
-- [ ] The Settings window using only the keyboard, and VoiceOver in the whole app
+- [ ] VoiceOver itself. What it reads was checked: every control has its own name, and the copy of the screen also tells the volume, what is muted and what is selected
 - [ ] Intel Macs, and using the device on macOS 14, 15 or 26. GitHub only builds the app and runs the tests on 15 and 26
 
 ## Done
 
 - Knobs, buttons, screen, pages, profiles, brightness, microphone bar, Discord, Spotify, crossfader and OBS, as listed in the README
-- Closing the window leaves the app in the menu bar only, with the device working. Opening it again brings the window back
-- The main window works from the keyboard, with a visible outline, in light and dark
+- Closing the window leaves the app in the menu bar only, with the device working. Opening it again, or "Open Window…" in the menu bar menu, brings the window back
+- The main window works from the keyboard, with a visible outline, in light and dark. So does the Settings window, checked in dark, with Keyboard navigation on in macOS
+- Spotify: every action, including next, previous and starting a playlist, with the real app
 - Picking a control never replaces a knob or button that was not selected
 - Changing the sound output, including Bluetooth headsets turned off and on: the apps get their sound back in about half a second, and their volumes are kept
 - Sleep and wake: on 2026-12-26 the Mac slept with the app open, and the sound and the device came back by themselves
