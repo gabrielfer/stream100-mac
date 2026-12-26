@@ -11,15 +11,18 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 - [ ] The button that mutes you on Discord, with Discord in a language other than Portuguese
 - [ ] "Open Window…" in the menu bar menu. It runs the same code as opening the app again, which was tested
 - [ ] Opening at login, after a restart
+- [ ] The Settings window using only the keyboard, and VoiceOver in the whole app
 - [ ] Intel Macs, and using the device on macOS 14, 15 or 26. GitHub only builds the app and runs the tests on 15 and 26
 
 ## Done
 
 - Knobs, buttons, screen, pages, profiles, brightness, microphone bar, Discord, Spotify, crossfader and OBS, as listed in the README
 - Closing the window leaves the app in the menu bar only, with the device working. Opening it again brings the window back
+- The main window works from the keyboard, with a visible outline, in light and dark
+- Picking a control never replaces a knob or button that was not selected
 - Changing the sound output, including Bluetooth headsets turned off and on: the apps get their sound back in about half a second, and their volumes are kept
 - Sleep and wake: on 2026-12-26 the Mac slept with the app open, and the sound and the device came back by themselves
-- Tests: 53, about 17% of the lines. They cover the screen commands, the device reports, saved settings, volume and mute rules, and OBS. Twelve bugs added on purpose were all caught. GitHub runs them on every push, after the push, so a failure warns but does not block
+- Tests: 57, about 17% of the lines. They cover the screen commands, the device reports, saved settings, volume and mute rules, where a picked control goes, and OBS. Twelve bugs added on purpose were all caught. GitHub runs them on every push, after the push, so a failure warns but does not block
 - `build.sh` always prefers the Apple Development certificate, so a second certificate on the Mac does not reset the permissions
 
 ## Decisions
@@ -31,6 +34,7 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 | Generic | Nothing about one person's devices or settings, in code or docs |
 | Not included | Twitch, Discord member volumes and voice effects |
 | Microphone | 100% on the knob is the normal level, not a boost |
+| Look | Neutral grays, system font and one purple accent, in light and dark |
 | Window | ⌘W leaves the Dock, ⌘Q quits and turns the device off |
 | Branches | Only `main` stays; merged branches are deleted |
 

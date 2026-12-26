@@ -39,9 +39,21 @@ open "/Applications/Stream 100.app"
 
 No driver is needed. If you have an Apple Development certificate, the script uses it and macOS remembers the permissions between builds. Without one, macOS may ask for them again after each build.
 
-The window also works from the keyboard: Tab moves between its parts, the arrow keys pick a knob or a button on the copy of the screen, and Return uses the control picked in the list. To reach every button and slider with Tab, turn on Keyboard navigation in System Settings > Keyboard.
+## How to use
 
-Closing the window (⌘W) takes the app out of the Dock, but the device keeps working. To get the window back, open the app again, from Spotlight for example, or use its menu bar icon. ⌘Q quits the app and turns the device off.
+The middle of the window is a live copy of the device screen: four knobs on top, four buttons below.
+
+1. Click a knob or a button on that copy to select it.
+2. Click a control in the list on the left to use it there, or drag it to a knob or button of your choice. Knob controls only go on knobs, and button controls on buttons.
+3. Adjust it on the right: which apps it controls, name, color, icon. Changes are saved as you make them.
+
+If the control is of the other kind, for example a knob control while a button is selected, it goes to the first empty place. When there is none, the app only beeps: nothing you did not select is replaced.
+
+**Keyboard:** Tab moves between the parts of the window, the arrow keys pick a knob, a button or a control in the list, and Return uses the picked control. To reach every button and slider with Tab, turn on Keyboard navigation in System Settings > Keyboard.
+
+**Settings (⌘,):** brightness and dimming when idle, turning the screen off when the Mac is locked, bar style, knob sensitivity, microphone options, opening at login, and the OBS connection.
+
+**Closing:** ⌘W closes the window and takes the app out of the Dock, but the device keeps working. To get the window back, open the app again, from Spotlight for example, or use its menu bar icon. ⌘Q quits the app and turns the device off.
 
 ## Permissions
 
@@ -73,12 +85,13 @@ The app has no analytics and no account. Sound is processed in memory and never 
 - `Sources/Stream100Kit`: the screen commands (icons, labels, bars, background, brightness).
 - `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps.
 - `Sources/s100test`: a small command-line test for the device (`swift run s100test`).
+- `make-icon.swift`: draws the app icon. The command to run it is in the file.
 
 The app also uses two private macOS frameworks, for media keys and for checking the audio permission, so it can't go on the App Store and a future macOS update may break those parts.
 
 ## Tests
 
-`swift test` checks what does not need the device: what is sent to the screen, reading its knobs and buttons, saved settings, volume and mute rules, and OBS against a simulated server. It needs Xcode, changes no sound and touches no microphone. GitHub runs it on every push.
+`swift test` checks what does not need the device: what is sent to the screen, reading its knobs and buttons, saved settings, volume and mute rules, where a picked control goes, and OBS against a simulated server. It needs Xcode, changes no sound and touches no microphone. GitHub runs it on every push.
 
 Sound, Discord, Spotify and the device itself are still tested by hand. [docs/status.md](docs/status.md) lists what is done and what is left.
 
