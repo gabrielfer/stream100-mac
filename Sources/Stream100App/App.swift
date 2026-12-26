@@ -3,16 +3,52 @@ import ServiceManagement
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var term: DispatchSourceSignal?
+    private var term: DispatchSourceSignal?, awake: NSObjectProtocol?
     func applicationDidFinishLaunching(_ n: Notification) {
         // Quitting from the terminal also saves and gives the apps their sound back.
         signal(SIGTERM, SIG_IGN)
         term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term?.setEventHandler { NSApp.terminate(nil) }; term?.resume()
+        // The knobs must answer at once without a window too, when macOS would slow the app down.
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Answering the Stream 100")
+        MainActor.assumeIsolated { MainWindow.followDock() }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// Opened again from Spotlight, Finder or the Dock. `hasVisibleWindows` also counts the menu bar icon, so look for a real window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            if sender.windows.contains(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }) { return true }
+            MainWindow.show(); return false
+        }
+    }
     func applicationWillTerminate(_ n: Notification) { MainActor.assumeIsolated { Controller.shared.shutdown() } }
     func applicationDidBecomeActive(_ n: Notification) { MainActor.assumeIsolated { Controller.shared.audio.recheckPermission() } }
+}
+
+/// SwiftUI only gives `openWindow` to its own views, so one of them keeps it for the rest of the app.
+@MainActor enum MainWindow {
+    fileprivate static var open: OpenWindowAction?
+    static func show() { bringForward { open?(id: "main") } }
+    /// Opens a window from the menu bar, where the app may be out of the Dock and behind the others.
+    static func bringForward(_ window: () -> Void) { NSApp.setActivationPolicy(.regular); window(); NSApp.activate() }
+
+    /// The app is in the Dock only while it has a window, even a minimized one. Without any, it lives in the menu bar.
+    static func followDock() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.async {   // the window is still there while it closes
+                if !NSApp.isHidden, !NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible || $0.isMiniaturized }) { NSApp.setActivationPolicy(.accessory) }
+            }
+        }
+    }
+}
+/// The menu bar icon is the view that is always there, even when the app starts without a window.
+private struct BarIcon: View {
+    @EnvironmentObject var c: Controller
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Image(systemName: c.connected ? "slider.vertical.3" : "slider.horizontal.below.square.filled.and.square")
+            .accessibilityLabel("Stream 100").onAppear { MainWindow.open = openWindow }
+    }
 }
 
 @main
@@ -28,13 +64,13 @@ struct Stream100App: App {
             .windowResizability(.contentMinSize)
             .defaultSize(width: 1120, height: 680)
         SwiftUI.Settings { SettingsView().environmentObject(c) }
-        MenuBarExtra("Stream 100", systemImage: c.connected ? "slider.vertical.3" : "slider.horizontal.below.square.filled.and.square") { MenuContent().environmentObject(c) }
+        MenuBarExtra { MenuContent().environmentObject(c) } label: { BarIcon().environmentObject(c) }
     }
 }
 
 struct MenuContent: View {
     @EnvironmentObject var c: Controller
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     var body: some View {
         Text(c.connected ? "Stream 100 connected" : "Stream 100 disconnected")
         if let mic = c.audio.strayMic { Text("Discord is listening to \(mic)"); Button("Reopen Discord") { SystemActions.reopenDiscord() } }
@@ -42,8 +78,8 @@ struct MenuContent: View {
         Picker("Profile", selection: Binding(get: { c.config.active }, set: { c.select(profile: $0) })) {
             ForEach(c.config.profiles) { Text($0.name).tag($0.id) }
         }
-        Button("Open Window…") { openWindow(id: "main"); NSApp.activate() }
-        SettingsLink { Text("Settings…") }
+        Button("Open Window…") { MainWindow.show() }
+        Button("Settings…") { MainWindow.bringForward { openSettings() } }
         Divider()
         Button("Quit") { NSApp.terminate(nil) }
     }

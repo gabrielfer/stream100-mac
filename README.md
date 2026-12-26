@@ -39,6 +39,8 @@ open "/Applications/Stream 100.app"
 
 No driver is needed. If you have an Apple Development certificate, the script uses it and macOS remembers the permissions between builds. Without one, macOS may ask for them again after each build.
 
+Closing the window (⌘W) takes the app out of the Dock, but the device keeps working. To get the window back, open the app again, from Spotlight for example, or use its menu bar icon. ⌘Q quits the app and turns the device off.
+
 ## Permissions
 
 macOS asks for these when they are needed. Each one is optional, and only the feature next to it stops working without it.
