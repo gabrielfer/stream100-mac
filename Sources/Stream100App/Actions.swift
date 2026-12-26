@@ -18,7 +18,7 @@ enum SystemActions {
     static var canType: Bool { AXIsProcessTrusted() }
     static func askToType() { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
     /// A real keyboard marks function, navigation and arrow keys. Without the mark, shortcuts of other apps ignore them.
-    private static func implied(_ key: UInt16) -> CGEventFlags {
+    static func implied(_ key: UInt16) -> CGEventFlags {
         switch key {
         case 123...126: [.maskSecondaryFn, .maskNumericPad]   // arrows
         case 122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,   // F1 to F20
@@ -83,6 +83,7 @@ final class OBSClient: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var volumes: [String: AppVolume] = [:]
     var onChange: (() -> Void)?
+    var password: () -> String = Secret.read, retryAfter = 5.0   // replaced in the tests
     private var socket: URLSessionWebSocketTask?
     private var waiting: [String: ([String: Any]) -> Void] = [:]
     private var host = "", port = 0, enabled = false, generation = 0
@@ -110,7 +111,7 @@ final class OBSClient: ObservableObject {
                     self.problem = s.closeCode.rawValue == 4009 ? "Incorrect OBS password" : "OBS not found"
                     self.close()
                     let g = self.generation
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in if let self, self.enabled, g == self.generation { self.open() } }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + self.retryAfter) { [weak self] in if let self, self.enabled, g == self.generation { self.open() } }
                 }
             }
         }
@@ -131,7 +132,7 @@ final class OBSClient: ObservableObject {
             var id: [String: Any] = ["rpcVersion": 1, "eventSubscriptions": 1 | 4 | 8 | 64]
             if let a = d["authentication"] as? [String: String], let c = a["challenge"], let salt = a["salt"] {
                 let h = { (s: String) in Data(SHA256.hash(data: Data(s.utf8))).base64EncodedString() }
-                id["authentication"] = h(h(Secret.read() + salt) + c)
+                id["authentication"] = h(h(password() + salt) + c)
             }
             send(1, id)
         case 2: connected = true; problem = nil; refresh()

@@ -192,7 +192,7 @@ struct AudioApp: Identifiable, Hashable {
 }
 
 @MainActor
-final class AudioEngine: ObservableObject {
+final class AudioEngine: ObservableObject, Microphones {
     @Published private(set) var apps: [AudioApp] = []
     @Published private(set) var permission = AudioPermission.granted
     @Published private(set) var systemVolume = 0.0
@@ -207,7 +207,7 @@ final class AudioEngine: ObservableObject {
     @Published private(set) var micActive = false
     /// The microphone Discord really has open, when it is not the main one. Discord's own menu can show another.
     @Published private(set) var strayMic: String?
-    private var straySince: Date?
+    private var stray = StrayMic()
     var watchDiscordMic = false { didSet { if watchDiscordMic != oldValue { checkMic() } } }
     @Published private(set) var micUsers: Set<String> = []
     @Published private(set) var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -310,11 +310,10 @@ final class AudioEngine: ObservableObject {
         return changed
     }
     private func findStrayMic(_ used: [AudioObjectID], main: AudioObjectID) {
-        guard watchDiscordMic, let first = used.first, !used.contains(main) else { straySince = nil; if strayMic != nil { strayMic = nil; onChange?() }; return }
-        let since = straySince ?? Date(); straySince = since
-        guard Date().timeIntervalSince(since) > 3 else { return }   // it takes a moment to follow a change
-        let name = CA.string(first, kAudioObjectPropertyName) ?? "another microphone"
-        if name != strayMic { strayMic = name; SoundLog.add("Discord is listening to \(name), not to \(micName)"); onChange?() }
+        let name = stray.check(used: watchDiscordMic ? used : [], main: main).map { CA.string($0, kAudioObjectPropertyName) ?? "another microphone" }
+        guard name != strayMic else { return }
+        if let name { SoundLog.add("Discord is listening to \(name), not to \(micName)") }
+        strayMic = name; onChange?()
     }
     private var micRaw: Double? { CA.get(input, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeInput, Float(0)).map(Double.init) }
     /// The standard volume of a microphone: the point without amplification (0 dB).
@@ -450,8 +449,8 @@ final class AudioEngine: ObservableObject {
     }
     private func effectiveGain(_ id: String) -> Float {
         let v = volume(id)
-        if v.muted || (solo.map { !$0.contains(id) } ?? false) { return 0 }
-        return Float(v.volume * v.volume)   // a more natural curve than a linear one
+        if let solo, !solo.contains(id) { return 0 }
+        return v.gain
     }
     private func scheduleRefresh() {
         guard !refreshPending else { return }

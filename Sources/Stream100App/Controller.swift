@@ -18,8 +18,8 @@ final class Controller: ObservableObject {
     @Published private(set) var foreground: AppRef?
     @Published private(set) var soloDial: Int?
     let audio: AudioEngine, obs = OBSClient(), discord = DiscordMute(), spotify = SpotifyControl()
-    /// Microphone muted in place of Discord's button. Saved at once: the mute outlives the app, so forgetting it would leave the user muted.
-    private var discordMic: AudioObjectID? { didSet { if discordMic != oldValue { saveNow() } } }
+    /// Saved at once: the mute outlives the app, so forgetting it would leave the user muted.
+    private let hold: MicHold
     private var nextDiscordCheck = Date.distantPast
 
     private let device = Device()
@@ -41,6 +41,7 @@ final class Controller: ObservableObject {
         let c = Config.load()
         config = c
         audio = AudioEngine(volumes: c.appVolumes, micStandards: c.micStandards ?? [:], wiredMics: c.wiredMics ?? [], avoidBluetoothMic: c.settings.avoidBluetoothMic)
+        hold = MicHold(audio)
         savedVolumes = c.appVolumes; savedMics = c.micStandards ?? [:]; savedWired = c.wiredMics ?? []
         audio.onChange = { [weak self] in
             guard let self else { return }
@@ -49,11 +50,12 @@ final class Controller: ObservableObject {
             self.refreshPanel()
         }
         if audio.micStandards != savedMics || audio.wiredMics != savedWired { scheduleSave() }
-        if let mic = c.heldMic.flatMap(CA.device(uid:)), audio.isMuted(mic) { discordMic = mic }
+        if let mic = c.heldMic.flatMap(CA.device(uid:)) { hold.resume(mic) }
+        hold.onChange = { [weak self] in self?.saveNow() }
         obs.onChange = { [weak self] in self?.refreshPanel() }
         spotify.onChange = { [weak self] in self?.objectWillChange.send(); self?.refreshPanel() }
         spotify.refresh()
-        discord.onChange = { [weak self] in self?.objectWillChange.send(); self?.settleDiscord(); self?.refreshPanel() }
+        discord.onChange = { [weak self] in self?.objectWillChange.send(); if let self, self.hold.settle(visible: self.discord.visible, muted: self.discord.muted) { self.setDiscord(muted: true) }; self?.refreshPanel() }
         for o in [audio.objectWillChange.eraseToAnyPublisher(), obs.objectWillChange.eraseToAnyPublisher()] {
             // The window does not need to redraw at every knob count.
             o.throttle(for: .milliseconds(66), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
@@ -140,10 +142,10 @@ final class Controller: ObservableObject {
                     print("  " + audio.micInfo); print("microphone: \(audio.micName) | used by \(audio.micUsers.sorted()) | permission \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% muted \(audio.micMuted) | discord muted \(discord.muted.map { "\($0)" } ?? "?")")
                     var line: [String] = []
                     for _ in 0..<max(n + 1, 1) { micTop = 0; micShown = 0; try? await Task.sleep(for: .milliseconds(100)); line.append(String(format: "%.3f>%.0f%%%@", micTop, micShown * 100, meters.speaking ? "*" : "")) }
-                    print(String(format: "  noise %.4f  ", noise) + line.joined(separator: " "))
+                    print(String(format: "  noise %.4f  ", voice.noise) + line.joined(separator: " "))
                 case "routes": audio.routeInfo.forEach { print("    " + $0) }
                 case "hide": discord.pretendHidden = w.count > 1 && w[1] == "yes"
-                case "discord": print("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(discordMic != nil) | icon \(isActive(.muteDiscord))")
+                case "discord": print("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(hold.mic != nil) | icon \(isActive(.muteDiscord))")
                 case "state":
                     let k = (0..<4).map { i in let s = state(i); return "\(dialLabel(i))=\(Int((s.volume * 100).rounded()))%\(s.muted ? " muted" : "") level \(Int(max(peaks[i].0, peaks[i].1) * 100))" }.joined(separator: " | ")
                     let st = device.stats
@@ -171,7 +173,7 @@ final class Controller: ObservableObject {
         let t = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveTask = t; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: t)
     }
-    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.heldMic = discordMic.flatMap(CA.uid); c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
+    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.heldMic = hold.mic.flatMap(CA.uid); c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
     private func applySettings(_ old: Settings? = nil) {
         let s = config.settings
         audio.avoidBluetoothMic = s.avoidBluetoothMic; audio.watchDiscordMic = s.warnDiscordMic
@@ -235,8 +237,8 @@ final class Controller: ObservableObject {
         case .crossfade(let a, let b):
             guard let a = a?.bundleID, let b = b?.bundleID else { return }
             let (x, y) = Crossfade.volumes(at: v, level: max(audio.volume(a).volume, audio.volume(b).volume))
-            for (id, new) in [(a, x), (b, y)] { audio.set(id, AppVolume(volume: new, muted: audio.volume(id).muted && new <= audio.volume(id).volume)) }
-        case .apps, .foreground, .others: for id in appIDs(t) { audio.set(id, AppVolume(volume: v, muted: audio.volume(id).muted && v <= audio.volume(id).volume)) }
+            for (id, new) in [(a, x), (b, y)] { audio.set(id, audio.volume(id).moved(to: new)) }
+        case .apps, .foreground, .others: for id in appIDs(t) { audio.set(id, audio.volume(id).moved(to: v)) }
         }
     }
     func toggleMute(_ i: Int) {
@@ -268,7 +270,7 @@ final class Controller: ObservableObject {
             let s = state(k); guard s.available else { return }
             // While turning, add to the requested value: the output may round the volume in steps.
             let base = (percentUntil[k] ?? .distantPast) > lastInput ? turning[k] : s.volume
-            let v = max(0, min(1, base + Double(n) * config.settings.step / Settings.countsPerStep / 100)); turning[k] = v
+            let v = config.settings.turned(base, by: n); turning[k] = v
             percentUntil[k] = Date().addingTimeInterval(1.2)
             setVolume(k, v)
         case .knob(let k, let down): if down { toggleMute(k) }
@@ -278,24 +280,10 @@ final class Controller: ObservableObject {
     private func setDiscord(muted want: Bool) {
         discord.set(want) { [weak self] r in
             guard let self else { return }
-            if r == .confirmed || !want { return self.releaseMic() }
-            // Could not check it in Discord: make sure of the silence by also muting the microphone it uses.
-            let mic = self.audio.mic(usedBy: DiscordMute.bundleID) ?? self.audio.mainMic
-            if !self.audio.isMuted(mic) { self.discordMic = mic; self.audio.mute(true, mic) }
+            if r == .confirmed || !want { return self.hold.release() }
+            self.hold.take()   // could not check it in Discord: make sure of the silence
             if !DiscordMute.allowed { SystemActions.askToType() }
         }
-    }
-    private func releaseMic() { if let mic = discordMic { discordMic = nil; audio.mute(false, mic) } }
-    /// If Discord switches microphones in the meantime, the mute goes with it.
-    private func followDiscordMic() {
-        guard let old = discordMic, audio.isMuted(old), let new = audio.mic(usedBy: DiscordMute.bundleID), new != old else { return }
-        if audio.isMuted(new) { discordMic = nil } else { discordMic = new; audio.mute(true, new) }
-        audio.mute(false, old)
-    }
-    /// When Discord's button shows up again, hand the mute over to it and release the microphone.
-    private func settleDiscord() {
-        guard let mic = discordMic else { return }
-        if !audio.isMuted(mic) { discordMic = nil } else if discord.visible { discord.muted == true ? releaseMic() : setDiscord(muted: true) }
     }
     func run(_ a: ButtonAction, down: Bool = true) {
         switch a {
@@ -332,7 +320,7 @@ final class Controller: ObservableObject {
         switch a {
         case .muteDial(let i): state(i).muted
         case .muteMicrophone: audio.micMuted
-        case .muteDiscord: discord.state ?? false || discordMic.map(audio.isMuted) ?? false
+        case .muteDiscord: discord.state ?? false || hold.active
         case .muteSystem: audio.systemMuted
         case .muteAll: audio.systemMuted && audio.micMuted
         case .solo(let i): soloDial == i
@@ -498,23 +486,20 @@ final class Controller: ObservableObject {
 
     // MARK: meters (20×/s)
     private var nextSoundCheck = Date().addingTimeInterval(3)
-    private var nextMicCheck = Date.distantPast, speakingUntil = Date.distantPast, noise: Float = 0.012, micTop: Float = 0, micShown = 0.0
+    private var nextMicCheck = Date.distantPast, speakingUntil = Date.distantPast, voice = VoiceMeter(), micTop: Float = 0, micShown = 0.0
     private func tick() {
         updateScreen()
         if Date() > nextSoundCheck { nextSoundCheck = Date().addingTimeInterval(1); audio.watch() }
-        if Date() > nextDiscordCheck, page.buttons.contains(where: { $0.action == .muteDiscord }) { nextDiscordCheck = Date().addingTimeInterval(1); followDiscordMic(); if DiscordMute.allowed { discord.refresh() } }
+        if Date() > nextDiscordCheck, page.buttons.contains(where: { $0.action == .muteDiscord }) { nextDiscordCheck = Date().addingTimeInterval(1); hold.follow(); if DiscordMute.allowed { discord.refresh() } }
         for i in 0..<4 where percentUntil[i].map({ $0 <= Date() }) ?? false { percentUntil[i] = nil; refreshPanel() }
         guard config.settings.showMeters else { if !silent { silent = true; meters.levels = [0, 0, 0, 0]; peaks = .init(repeating: (0, 0), count: 4); holds = peaks; levelsDirty = true; device.requestSlot() }; return }
         if Date() > nextMicCheck, config.settings.avoidBluetoothMic || page.dials.contains(where: { $0.target == .microphone }) { nextMicCheck = Date().addingTimeInterval(1); audio.checkMic() }
         let p = audio.peaks()
         // A mute in Discord alone does not stop the bar: other programs (dictation, for example) are still listening.
         let heard = audio.micPeak(), silenced = audio.micMuted
-        // Background noise: falls quickly during pauses and rises slowly, so speech does not count as noise.
-        if heard > 0, !audio.micMuted { noise = max(0.001, heard < noise ? noise * 0.7 + heard * 0.3 : min(noise * 1.01, 0.03)) }
-        let floor = max(0.008, noise * 2.5), voice = !silenced && heard >= floor
-        let mic = voice ? max(0.1, min(1, log(Double(heard / floor)) / log(Double(0.5 / floor)))) : 0
+        let mic = voice.level(heard, silenced: silenced)
         micTop = max(micTop, heard); micShown = max(micShown, mic)
-        if silenced { speakingUntil = .distantPast } else if voice { speakingUntil = Date().addingTimeInterval(0.5) }
+        if silenced { speakingUntil = .distantPast } else if mic > 0 { speakingUntil = Date().addingTimeInterval(0.5) }
         let talking = speakingUntil > Date()
         if talking != meters.speaking { meters.speaking = talking; refreshPanel() }
         func db(_ x: Float) -> Double { x <= 0.0005 ? 0 : max(0, min(1, 1 + 20 * log10(Double(x)) / 54)) }

@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Main {
     static func main() { let a = CommandLine.arguments
-        if a.contains("--test-logic") { AudioSelfTest.logic() } else if a.contains("--test-hotkey") { MainActor.assumeIsolated { AudioSelfTest.hotkey() } } else if a.contains("--test-spotify") { MainActor.assumeIsolated { AudioSelfTest.spotify() } } else if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
+        if a.contains("--test-hotkey") { MainActor.assumeIsolated { AudioSelfTest.hotkey() } } else if a.contains("--test-spotify") { MainActor.assumeIsolated { AudioSelfTest.spotify() } } else if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
 }
 struct Stream100App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate

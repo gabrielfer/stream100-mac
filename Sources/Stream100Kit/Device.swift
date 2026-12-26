@@ -41,7 +41,7 @@ public final class Device: @unchecked Sendable {
     public func takeLatency() -> s100_latency_t { handle.map { s100_take_latency($0) } ?? s100_latency_t() }
     public var stats: s100_stats_t { handle.map { s100_stats($0) } ?? s100_stats_t() }
 
-    private func decode(_ r: [UInt8]) {
+    func decode(_ r: [UInt8]) {
         defer { previous = r }
         guard let p = previous, r.count >= 11 else { return }
         for i in 0..<4 {

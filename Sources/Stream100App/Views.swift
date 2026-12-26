@@ -10,7 +10,7 @@ enum PaletteItem: Codable, Hashable {
     init?(json: String) { guard let v = try? JSONDecoder().decode(PaletteItem.self, from: Data(json.utf8)) else { return nil }; self = v }
 }
 struct PaletteEntry: Identifiable { let id = UUID(); let item: PaletteItem, name: String, symbol: String }
-private let palette: [(String, [PaletteEntry])] = [
+let palette: [(String, [PaletteEntry])] = [
     ("Volume (knobs)", [
         .init(item: .dial(.system), name: "System volume", symbol: "speaker.wave.3.fill"),
         .init(item: .dial(.microphone), name: "Microphone", symbol: "mic.fill"),

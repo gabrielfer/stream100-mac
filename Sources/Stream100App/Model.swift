@@ -237,9 +237,14 @@ struct Config: Codable, Hashable {
     /// `--config <folder>` uses another folder (for tests).
     static let folder = argument("--config").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Stream100")
     static let file = folder.appendingPathComponent("config.json")
+    /// nil when the file cannot be used.
+    static func decode(_ d: Data) -> Config? {
+        guard let c = try? JSONDecoder().decode(Config.self, from: d), !c.profiles.isEmpty, c.profiles.allSatisfy({ !$0.pages.isEmpty }) else { return nil }
+        return c
+    }
     static func load() -> Config {
         guard let d = try? Data(contentsOf: file) else { return initial() }
-        if let c = try? JSONDecoder().decode(Config.self, from: d), !c.profiles.isEmpty, c.profiles.allSatisfy({ !$0.pages.isEmpty }) { return c }
+        if let c = decode(d) { return c }
         // Unreadable file: keep a copy instead of overwriting it.
         try? d.write(to: folder.appendingPathComponent("config-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
         return initial()

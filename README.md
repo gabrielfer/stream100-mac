@@ -72,6 +72,12 @@ The app has no analytics and no account. Sound is processed in memory and never 
 
 The app also uses two private macOS frameworks, for media keys and for checking the audio permission, so it can't go on the App Store and a future macOS update may break those parts.
 
+## Tests
+
+`swift test` checks what does not need the device: what is sent to the screen, reading its knobs and buttons, saved settings, volume and mute rules, and OBS against a simulated server. It needs Xcode, changes no sound and touches no microphone. GitHub runs it on every push.
+
+Sound, Discord, Spotify and the device itself are still tested by hand.
+
 ## Credits
 
 [OpenStream100](https://github.com/AnaheimTulley/OpenStream100), another open project for this device, helped confirm one of the screen layout commands.
