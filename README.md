@@ -22,13 +22,21 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 
 - A Hercules Stream 100 (USB `06f8:e053`)
 - macOS 14.4 or later
-- Xcode 16 or later, to build it
+- Xcode 16 or later, only if you build it yourself
 
 It has been built and used on one Apple Silicon Mac with macOS 27. Other versions and Intel Macs should work but have not been tested.
 
 ## Install
 
-There is no ready-made download yet, so you build it yourself:
+1. Download the zip from [Releases](https://github.com/gabrielfer/stream100-mac/releases/latest) and open it.
+2. Move **Stream 100** to Applications and open it. macOS blocks it the first time, because the app is not notarized by Apple.
+3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+
+Only do this if you trust the source. macOS may ask for the permissions below again after each update.
+
+### Build it yourself
+
+This avoids the warning:
 
 ```bash
 git clone https://github.com/gabrielfer/stream100-mac.git

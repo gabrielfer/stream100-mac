@@ -2,16 +2,22 @@
 # Builds "Stream 100.app" in this folder.
 #   ./build.sh             build only
 #   ./build.sh --install   build and copy to /Applications
+#   ./build.sh --zip       build for Apple Silicon and Intel, without a certificate, and zip it for a release
 # SIGN_ID=<identity> picks the signing certificate; SIGN_ID=- signs without one.
 set -e
 cd "${0:A:h}"
 [[ -z "$DEVELOPER_DIR" && -d /Applications/Xcode.app ]] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-swift build -c release --product Stream100App
+VERSION=0.2
+FLAGS=(-c release --product Stream100App)
+# A release must not carry the certificate, which has its owner's e-mail in it.
+[[ "$1" == "--zip" ]] && { FLAGS+=(--arch arm64 --arch x86_64); SIGN_ID=-; }
+swift build $FLAGS
 APP="Stream 100.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Stream100App "$APP/Contents/MacOS/Stream100"
+cp "$(swift build $FLAGS --show-bin-path)/Stream100App" "$APP/Contents/MacOS/Stream100"
+strip -S "$APP/Contents/MacOS/Stream100"   # the debug symbols contain the folder names of the Mac that built it
 cp AppIcon.icns "$APP/Contents/Resources/"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -20,8 +26,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>Stream100</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string></array>
   <key>LSMinimumSystemVersion</key><string>14.4</string>
@@ -37,5 +43,8 @@ codesign --force --sign "${ID:--}" "$APP"
 if [[ "$1" == "--install" ]]; then
   pgrep -f "Stream 100.app/Contents/MacOS/Stream100" >/dev/null && { echo "Quit Stream 100 first, then run this again."; exit 1; }
   rm -rf "/Applications/$APP"; cp -R "$APP" /Applications/; APP="/Applications/$APP"
+fi
+if [[ "$1" == "--zip" ]]; then
+  ZIP="Stream100-$VERSION.zip"; rm -f "$ZIP"; ditto -c -k --norsrc --keepParent "$APP" "$ZIP"; APP="$ZIP"
 fi
 echo "Done: $APP"

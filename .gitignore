@@ -3,6 +3,7 @@
 *.app
 *.iconset/
 *.log
+Stream100-*.zip
 .DS_Store
 .claude/
 config.json
