@@ -28,7 +28,7 @@ It has been used on one Apple Silicon Mac with macOS 27. GitHub also builds it a
 
 ## Install
 
-There is no ready-made download yet, so you build it yourself:
+There is no ready-made download, so you build it yourself:
 
 ```bash
 git clone https://github.com/gabrielfer/stream100-mac.git

@@ -1,6 +1,6 @@
 # Status
 
-Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is public; there is no ready-made download.
+Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is public.
 
 **Waiting for:** nothing. The work asked for so far is finished.
 
@@ -12,10 +12,6 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 - [ ] "Open Window…" in the menu bar menu. It runs the same code as opening the app again, which was tested
 - [ ] Opening at login, after a restart
 - [ ] Intel Macs, and using the device on macOS 14, 15 or 26. GitHub only builds the app and runs the tests on 15 and 26
-
-## Open decisions
-
-- **Ready-made download.** `./build.sh --zip` makes one for Apple Silicon and Intel, without a certificate, so macOS blocks it on the first opening. Notarizing avoids that, but needs a paid Apple account, shows the name of its owner, and needs the hardened runtime, which was never tried with this app.
 
 ## Done
 
@@ -30,6 +26,7 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 
 | Subject | Decision |
 |---|---|
+| Download | None. Whoever wants the app builds it from the source |
 | Language | App, code and commits in English |
 | Generic | Nothing about one person's devices or settings, in code or docs |
 | Not included | Twitch, Discord member volumes and voice effects |
