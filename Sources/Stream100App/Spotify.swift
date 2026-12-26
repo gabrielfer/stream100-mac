@@ -50,7 +50,6 @@ final class SpotifyControl: ObservableObject {
             switch a { case .playPause, .play: open { [weak self] in self?.run(a) }; default: break }
             return
         }
-        let shuffle = !shuffling, again = !repeating
         queue.async { [weak self] in
             let allowed = Self.permission(ask: true)
             if allowed == noErr {
@@ -58,12 +57,14 @@ final class SpotifyControl: ObservableObject {
                 case .playPause: Self.send("spfy", "PlPs")
                 case .next: Self.send("spfy", "Next")
                 case .previous: Self.send("spfy", "Prev")
-                case .shuffle: Self.set("pShu", shuffle)
-                case .repeating: Self.set("pRep", again)
+                case .shuffle: Self.toggle("pShu")
+                case .repeating: Self.toggle("pRep")
                 case .play(let link): if let u = Self.uri(link) { Self.send("spfy", "PCtx", ["----": NSAppleEventDescriptor(string: u)]) }
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.denied = allowed == OSStatus(errAEEventNotPermitted); self?.refresh() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.denied = allowed == OSStatus(errAEEventNotPermitted) } }
+            // Spotify answers before it applies the change, so its state is only right a moment later.
+            for t in [0.25, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { self?.refresh() } } }
         }
     }
     private func open(_ then: @escaping @MainActor () -> Void) {
@@ -85,7 +86,7 @@ final class SpotifyControl: ObservableObject {
 
     // MARK: Apple Events
     nonisolated private static func code(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
-    nonisolated private static func permission(ask: Bool) -> OSStatus {
+    nonisolated static func permission(ask: Bool) -> OSStatus {
         let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
         return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, ask)
     }
@@ -105,5 +106,7 @@ final class SpotifyControl: ObservableObject {
         return r.coerce(toDescriptorType: code("obj ")) ?? r
     }
     nonisolated private static func get(_ name: String) -> NSAppleEventDescriptor? { send("core", "getd", ["----": property(name)]) }
+    /// Reads the value right before changing it: it may have been changed in Spotify.
+    nonisolated private static func toggle(_ name: String) { if let on = get(name)?.booleanValue { set(name, !on) } }
     nonisolated private static func set(_ name: String, _ on: Bool) { send("core", "setd", ["----": property(name), "data": NSAppleEventDescriptor(boolean: on)]) }
 }

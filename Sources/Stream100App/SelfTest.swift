@@ -1,8 +1,46 @@
 import AppKit
+import Carbon
 import CoreAudio
+
+nonisolated(unsafe) private var hotkeys = 0
 
 /// `--test-audio`: plays a quiet tone in a separate process and measures what comes out at different gains.
 enum AudioSelfTest {
+    /// `--test-hotkey`: registers shortcuts nothing uses, as another app would, and checks that the app's key presses reach them.
+    @MainActor static func hotkey() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        guard SystemActions.canType else { return print("no Accessibility permission") }
+        NSApplication.shared.setActivationPolicy(.accessory); NSApplication.shared.finishLaunching()
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetEventDispatcherTarget(), { _, _, _ in hotkeys += 1; return noErr }, 1, &spec, nil, nil)
+        func pump(_ t: Double) {
+            let end = Date().addingTimeInterval(t)
+            while Date() < end { if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(e) } }
+        }
+        for (name, code) in [("K", 40), ("F13", 105), ("F19", 80), ("F5", 96), ("page down", 121), ("up", 126)] as [(String, UInt16)] {
+            var ref: EventHotKeyRef?
+            let ok = RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey | shiftKey | cmdKey), EventHotKeyID(signature: 1, id: UInt32(code)), GetEventDispatcherTarget(), 0, &ref) == noErr
+            pump(0.3); hotkeys = 0; SystemActions.press(Hotkey(keyCode: code, flags: 0x1E0000, label: "")); pump(0.5)
+            print("⌃⌥⇧⌘\(name): \(!ok ? "could not register" : hotkeys == 1 ? "received" : "NOT received (\(hotkeys))")"); if let ref { UnregisterEventHotKey(ref) }
+        }
+        print("done")
+    }
+    /// `--test-spotify`: with Spotify open, changes shuffle, repeat and play/pause, and puts each one back.
+    @MainActor static func spotify() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let s = SpotifyControl()
+        func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+        func show(_ what: String) { print("\(what): playing \(s.playing) shuffle \(s.shuffling) repeat \(s.repeating) denied \(s.denied)") }
+        print("installed \(SpotifyControl.installed) running \(SpotifyControl.running)")
+        s.refresh(); wait(1); show("before the permission")
+        let asked = Date(); s.run(.shuffle)   // the first command waits here for the answer to macOS's question
+        while Date().timeIntervalSince(asked) < 90, !s.denied, SpotifyControl.permission(ask: false) != noErr { wait(0.5) }
+        wait(1.5); show("shuffle"); guard SpotifyControl.permission(ask: false) == noErr else { return print("stopped") }
+        s.run(.shuffle); wait(1.5); show("shuffle back")
+        s.run(.repeating); wait(1.5); show("repeat"); s.run(.repeating); wait(1.5); show("repeat back")
+        s.run(.playPause); wait(2.5); show("play/pause"); s.run(.playPause); wait(1.5); show("play/pause back")
+        print("done")
+    }
     /// `--test-logic`: checks the parts that need no device and no sound.
     static func logic() {
         var bad = 0

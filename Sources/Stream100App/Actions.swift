@@ -17,24 +17,37 @@ enum SystemActions {
     }
     static var canType: Bool { AXIsProcessTrusted() }
     static func askToType() { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+    /// A real keyboard marks function, navigation and arrow keys. Without the mark, shortcuts of other apps ignore them.
+    private static func implied(_ key: UInt16) -> CGEventFlags {
+        switch key {
+        case 123...126: [.maskSecondaryFn, .maskNumericPad]   // arrows
+        case 122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,   // F1 to F20
+             114, 115, 116, 117, 119, 121: .maskSecondaryFn   // help, home, page up, forward delete, end, page down
+        default: []
+        }
+    }
     static func press(_ h: Hotkey) {
         guard canType else { return askToType() }
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: h.keyCode, keyDown: down)
-            e?.flags = CGEventFlags(rawValue: h.flags); e?.post(tap: .cghidEventTap)
+            e?.flags = CGEventFlags(rawValue: h.flags).union(implied(h.keyCode)); e?.post(tap: .cghidEventTap)
         }
     }
-    /// Quits an app and opens it again. Discord reports pid -1 to macOS, so its process is looked up by path.
-    static func reopen(_ bundleID: String) {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
-        if app.processIdentifier > 0 { app.terminate() } else if let pid = DiscordMute.findPID(current: 0) { kill(pid, SIGTERM) } else { return }
+    /// Quits Discord and opens it again. macOS often reports it with pid -1, so its process is looked up and followed directly.
+    @discardableResult @MainActor static func reopenDiscord() -> Task<Bool, Never> {
         Task { @MainActor in
-            for _ in 0..<60 where !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
-            guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else { return }
-            for _ in 0..<5 {   // right after quitting, macOS may still refuse to open it
-                if (try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())) != nil { return }
+            guard let pid = DiscordMute.findPID(current: 0), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DiscordMute.bundleID) else { return false }
+            kill(pid, SIGTERM)   // the normal way to ask it to quit
+            for _ in 0..<60 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(250)) }
+            guard kill(pid, 0) != 0 else { return false }
+            let c = NSWorkspace.OpenConfiguration(); c.activates = false
+            for _ in 0..<8 {   // right after quitting, macOS may still refuse to open it
                 try? await Task.sleep(for: .seconds(1))
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: c)
+                try? await Task.sleep(for: .seconds(1))
+                if let new = DiscordMute.findPID(current: 0), new != pid { return true }
             }
+            return false
         }
     }
     static func open(path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }

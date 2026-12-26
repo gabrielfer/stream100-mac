@@ -121,7 +121,7 @@ struct ContentView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text("Discord is listening to \(mic), not to \(c.audio.micName). If Discord’s menu shows the right microphone, it is stuck and only reopening it helps.").font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Reopen Discord") { SystemActions.reopen(DiscordMute.bundleID) }.help("If you are in a call, you leave it and have to join again.")
+            Button("Reopen Discord") { SystemActions.reopenDiscord() }.help("If you are in a call, you leave it and have to join again.")
             Button("Don’t Warn") { c.config.settings.warnDiscordMic = false }.help("You can turn the warning back on in Settings.")
         }.padding(12).background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
     }

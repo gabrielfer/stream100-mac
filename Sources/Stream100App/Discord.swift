@@ -63,13 +63,19 @@ final class DiscordMute {
         DispatchQueue.main.async { let new = state != self.muted || v != self.visible; self.muted = state; self.visible = v; then(); if new { self.onChange?() } }
     }
 
-    /// `--test-discord read|press|shortcut`: finds the button; "press" and "shortcut" mute and unmute right after.
+    /// `--test-discord read|press|shortcut|reopen`: finds the button; "press" and "shortcut" mute and unmute right after.
     static func selfTest(press: Bool) {
         setvbuf(stdout, nil, _IOLBF, 0)
         let d = DiscordMute(), t = Date()
         guard allowed else { return print("no Accessibility permission") }
         guard let b = d.locate(force: true) else { return print("button not found") }
         print(String(format: "found in %.2f s, muted: ", Date().timeIntervalSince(t)) + (d.read(b).map { "\($0)" } ?? "?"))
+        if argument("--test-discord") == "reopen" {
+            var result: Bool?; let start = Date()
+            Task { result = await SystemActions.reopenDiscord().value }
+            while result == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+            return print("reopened \(result!) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+        }
         if argument("--test-discord") == "shortcut" {
             for _ in 0..<2 { let was = d.read(b); d.sendShortcut(); usleep(700_000); print("shortcut: before \(was.map { "\($0)" } ?? "?"), after \(d.read(b).map { "\($0)" } ?? "?")") }
             return
