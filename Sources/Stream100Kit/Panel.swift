@@ -7,7 +7,8 @@ public enum Panel {
 
     static func le(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xff), UInt8(v >> 8)] }
     public static func rgb565(_ r: Int, _ g: Int, _ b: Int) -> UInt16 {
-        UInt16((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3))
+        let red = (r >> 3) << 11, green = (g >> 2) << 5, blue = b >> 3
+        return UInt16(red | green | blue)
     }
 
     /// Messages that wake the panel after connecting.
@@ -36,28 +37,42 @@ public enum Panel {
     /// `custom`: uses the background we send instead of the factory one.
     /// `lines`: color (ARGB) of the button separators, without the colored line in the middle (style 1). Without it, the factory style 4.
     public static func layout(custom: Bool = false, lines: UInt32? = nil) -> [UInt8] {
-        let c = lines ?? 0xffffffff
-        return [0x38, 0, custom ? 0xff : 0] + [UInt8](repeating: 0xff, count: 8) + [lines == nil ? 4 : 1] + (0..<4).map { UInt8(c >> ($0 * 8) & 0xff) }
+        let c: UInt32 = lines ?? 0xffffffff
+        var m: [UInt8] = [0x38, 0, custom ? 0xff : 0]
+        m += [UInt8](repeating: 0xff, count: 8)
+        m.append(lines == nil ? 4 : 1)
+        for i in 0..<4 { m.append(UInt8(c >> UInt32(i * 8) & 0xff)) }
+        return m
     }
     public static func meters(style: Int) -> [UInt8] {
         let companion: UInt8 = style == 2 ? 2 : 1
-        return [0x32, 0] + (0..<4).flatMap { _ in [0x80 | UInt8(style), companion, 7, 7, 0, 0x64] }
+        let one: [UInt8] = [0x80 | UInt8(style), companion, 7, 7, 0, 0x64]
+        return [0x32, 0] + one + one + one + one
     }
     /// Bar colors of one channel; `stops` goes from bottom to top (up to 16).
     public static func meterColor(_ ch: Int, stops: [UInt16], clip: UInt16 = 0xf800, cap: UInt16 = 0xffff, back: UInt16 = 0x2104) -> [UInt8] {
         let s = Array(stops.prefix(16))
-        return [0x34, UInt8(ch)] + le(back) + le(clip) + le(cap) + [UInt8(s.count)] + s.flatMap(le)
-            + [0x34, 0x80 | UInt8(ch)] + le(0x2104) + le(0xf800) + le(0xffff) + [2] + le(0x8410) + le(0x8410)
+        func bank(_ id: UInt8, _ colors: [UInt16], _ stops: [UInt16]) -> [UInt8] {
+            var m: [UInt8] = [0x34, id]
+            for c in colors { m += le(c) }
+            m.append(UInt8(stops.count))
+            for c in stops { m += le(c) }
+            return m
+        }
+        return bank(UInt8(ch), [back, clip, cap], s) + bank(0x80 | UInt8(ch), [0x2104, 0xf800, 0xffff], [0x8410, 0x8410])
     }
     public static func volume(_ ch: Int, _ v: Double, muted: Bool) -> [UInt8] {
-        let raw = le(UInt16(max(0, min(1, v)) * 65535)), grey: UInt8 = muted ? 0x60 : 0
-        return [0x41, grey | UInt8(ch)] + raw + raw + [0x41, 0x80 | grey | UInt8(ch)] + raw + raw
+        let level: Double = max(0, min(1, v)) * 65535
+        let raw = le(UInt16(level)), id: UInt8 = (muted ? 0x60 : 0) | UInt8(ch)
+        let front: [UInt8] = [0x41, id], back: [UInt8] = [0x41, 0x80 | id]
+        return front + raw + raw + back + raw + raw
     }
     /// Levels 0...1 (current and peak, left and right).
     public static func level(_ ch: Int, _ l: Double, _ r: Double, _ pl: Double, _ pr: Double) -> [UInt8] {
-        let q = { (x: Double) in UInt8(max(0, min(1, x)) * 0x73) }
-        let v = [q(l), q(r), max(q(l), q(pl)), max(q(r), q(pr))]
-        return [0x40, UInt8(ch)] + v + [0x40, 0x80 | UInt8(ch)] + v
+        func q(_ x: Double) -> UInt8 { UInt8(max(0, min(1, x)) * 0x73) }
+        let v: [UInt8] = [q(l), q(r), max(q(l), q(pl)), max(q(r), q(pr))]
+        let front: [UInt8] = [0x40, UInt8(ch)], back: [UInt8] = [0x40, 0x80 | UInt8(ch)]
+        return front + v + back + v
     }
 
     // ---- images ----
@@ -128,15 +143,18 @@ public enum Panel {
     static func pixel(_ r: Double, _ g: Double, _ b: Double, alpha: Double) -> UInt32 {
         let nib = Int((alpha * 15).rounded()); guard nib > 0 else { return 0 }
         let k = Double(nib) / 15
-        return UInt32(nib) << 16 | UInt32(rgb565(Int(r * k), Int(g * k), Int(b * k)))
+        let color = rgb565(Int(r * k), Int(g * k), Int(b * k))
+        return UInt32(nib) << 16 | UInt32(color)
     }
     static func element(_ op: UInt8, _ row: Int, _ slot: Int, _ image: CGImage?, _ w: Int, _ h: Int) -> [UInt8] {
         let raw = rgba(image, w, h, nil)
-        return element(op, row, slot, (0..<w * h).map { i in
-            let a = Double(raw[i * 4 + 3]); guard a > 0 else { return 0 }
-            let c = (0..<3).map { min(255, Double(raw[i * 4 + $0]) * 255 / a) }
-            return pixel(c[0], c[1], c[2], alpha: a / 255)
-        }, w)
+        func channel(_ at: Int, _ a: Double) -> Double { min(255, Double(raw[at]) * 255 / a) }
+        var px = [UInt32](repeating: 0, count: w * h)
+        for i in 0..<w * h {
+            let at = i * 4, a = Double(raw[at + 3])
+            if a > 0 { px[i] = pixel(channel(at, a), channel(at + 1, a), channel(at + 2, a), alpha: a / 255) }
+        }
+        return element(op, row, slot, px, w)
     }
     /// RLE per line: byte = repeat<<4 | alpha (0 = transparent, no color), then the RGB565 color.
     static func element(_ op: UInt8, _ row: Int, _ slot: Int, _ px: [UInt32], _ w: Int) -> [UInt8] {
@@ -155,7 +173,8 @@ public enum Panel {
                 }
             }
         }
-        return [op, UInt8(row), UInt8(slot)] + le(UInt16(rle.count)) + rle
+        let head: [UInt8] = [op, UInt8(row), UInt8(slot)]
+        return head + le(UInt16(rle.count)) + rle
     }
 
     /// Undoes `element`, to check what the device receives. Returns 20-bit pixels.
@@ -193,7 +212,9 @@ public enum Panel {
     }
     static func pixels(_ image: CGImage?, _ w: Int, _ h: Int, _ back: NSColor) -> [UInt16] {
         let buf = rgba(image, w, h, back)
-        return (0..<w * h).map { rgb565(Int(buf[$0 * 4]), Int(buf[$0 * 4 + 1]), Int(buf[$0 * 4 + 2])) }
+        var out = [UInt16](repeating: 0, count: w * h)
+        for i in 0..<w * h { let at = i * 4; out[i] = rgb565(Int(buf[at]), Int(buf[at + 1]), Int(buf[at + 2])) }
+        return out
     }
 
     // Each block is an interleaved 60×68 subsample of the whole picture (firmware order).
@@ -212,7 +233,10 @@ public enum Panel {
             if t == 0 { m += layout(custom: true, lines: lines) + [0x33, 0, 0, 0, 0, 1, 0] + palette.flatMap(le) }
             m += [0x37, 1, UInt8(t), 0, 0, 0, 0, 0xf0, 0x0f]
             m.reserveCapacity(m.count + 4080)
-            for y in 0..<68 { for x in 0..<60 { m.append(map[px[(y * 4 + off.1) * width + x * 8 + off.0]]!) } }
+            for y in 0..<68 {
+                let line = (y * 4 + off.1) * width + off.0
+                for x in 0..<60 { m.append(map[px[line + x * 8]]!) }
+            }
             return m
         }
     }
@@ -220,7 +244,9 @@ public enum Panel {
     static func quantize(_ px: [UInt16]) -> ([UInt16], [UInt16: UInt8]) {
         var count: [UInt16: Int] = [:]
         for p in px { count[p, default: 0] += 1 }
-        func ch(_ c: UInt16, _ i: Int) -> Int { i == 0 ? Int(c >> 11) << 1 : i == 1 ? Int(c >> 5 & 63) : Int(c & 31) << 1 }
+        func ch(_ c: UInt16, _ i: Int) -> Int {
+            switch i { case 0: return Int(c >> 11) << 1; case 1: return Int(c >> 5 & 63); default: return Int(c & 31) << 1 }
+        }
         var boxes: [[UInt16]] = [Array(count.keys)]
         func spread(_ b: [UInt16]) -> (Int, Int) {
             (0..<3).map { i in let v = b.map { ch($0, i) }; return (v.max()! - v.min()!, i) }.max { $0.0 < $1.0 }!
@@ -239,8 +265,9 @@ public enum Panel {
         var palette = [UInt16](repeating: 0, count: 256), map: [UInt16: UInt8] = [:]
         for (i, b) in boxes.enumerated() {
             let n = b.reduce(0) { $0 + count[$1]! }
-            let avg = (0..<3).map { a in b.reduce(0) { $0 + ch($1, a) * count[$1]! } / n }
-            palette[i] = UInt16(avg[0] >> 1) << 11 | UInt16(avg[1]) << 5 | UInt16(avg[2] >> 1)
+            func average(_ a: Int) -> Int { b.reduce(0) { (sum: Int, c: UInt16) -> Int in sum + ch(c, a) * count[c]! } / n }
+            let red = UInt16(average(0) >> 1) << 11, green = UInt16(average(1)) << 5, blue = UInt16(average(2) >> 1)
+            palette[i] = red | green | blue
             for c in b { map[c] = UInt8(i) }
         }
         return (palette, map)
