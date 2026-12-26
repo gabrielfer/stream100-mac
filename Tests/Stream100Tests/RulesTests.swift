@@ -141,3 +141,24 @@ final class SlotTests: XCTestCase {
         XCTAssertEqual(Slot.button(2).moved(.right), .button(3))
     }
 }
+
+/// Where a control picked in the list goes.
+final class PlaceTests: XCTestCase {
+    func testTheSelectedPlaceIsReplaced() {
+        XCTAssertEqual(PaletteItem.dial(.microphone).place(selected: .dial(2), on: Page()), .dial(2))
+        XCTAssertEqual(PaletteItem.button(.playPause).place(selected: .button(3), on: Page()), .button(3))
+    }
+    func testTheOtherKindGoesToTheFirstEmptyPlace() {
+        var p = Page()
+        for i in 0..<4 { p.dials[i].target = .none; p.buttons[i].action = .none }
+        p.dials[0].target = .system; p.buttons[0].action = .playPause; p.buttons[1].action = .nextPage
+        XCTAssertEqual(PaletteItem.dial(.microphone).place(selected: .button(0), on: p), .dial(1))
+        XCTAssertEqual(PaletteItem.button(.muteAll).place(selected: .dial(0), on: p), .button(2))
+    }
+    func testNothingIsReplacedWhenThereIsNoEmptyPlace() {
+        var p = Page()
+        for i in 0..<4 { p.dials[i].target = .system; p.buttons[i].action = .playPause }
+        XCTAssertNil(PaletteItem.dial(.microphone).place(selected: .button(0), on: p))
+        XCTAssertNil(PaletteItem.button(.muteAll).place(selected: .dial(0), on: p))
+    }
+}

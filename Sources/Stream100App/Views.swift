@@ -22,6 +22,14 @@ enum PaletteItem: Codable, Hashable {
     case dial(DialTarget), button(ButtonAction)
     var json: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
     init?(json: String) { guard let v = try? JSONDecoder().decode(PaletteItem.self, from: Data(json.utf8)) else { return nil }; self = v }
+    /// Where it goes: the selected place or, if that is of the other kind, the first empty one. Never on top of something that was not selected.
+    func place(selected: Slot, on page: Page) -> Slot? {
+        switch (self, selected) {
+        case (.dial, .dial), (.button, .button): selected
+        case (.dial, _): page.dials.firstIndex { $0.target == .none }.map(Slot.dial)
+        case (.button, _): page.buttons.firstIndex { $0.action == .none }.map(Slot.button)
+        }
+    }
 }
 struct PaletteEntry: Identifiable { let id = UUID(); let item: PaletteItem, name: String, symbol: String }
 let palette: [(String, [PaletteEntry])] = [
@@ -196,13 +204,9 @@ struct ContentView: View {
             if c.profile.pages.count > 1 { Button { confirmPage = true } label: { Image(systemName: "trash") }.help("Delete page").accessibilityLabel("Delete page") }
         }
     }
-    /// Click in the palette: uses the selected item; if its kind does not match, the first empty slot.
+    /// Click or Return in the palette.
     private func use(_ item: PaletteItem) {
-        switch (item, slot) {
-        case (.dial, .dial), (.button, .button): assign(item, slot)
-        case (.dial, _): assign(item, .dial(c.page.dials.firstIndex { $0.target == .none } ?? 0))
-        case (.button, _): assign(item, .button(c.page.buttons.firstIndex { $0.action == .none } ?? 0))
-        }
+        if let s = item.place(selected: slot, on: c.page) { assign(item, s) } else { NSSound.beep() }
     }
     private func assign(_ item: PaletteItem, _ s: Slot) {
         switch (item, s) {
