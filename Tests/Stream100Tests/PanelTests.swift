@@ -105,7 +105,8 @@ final class DeviceTests: XCTestCase {
         XCTAssertEqual(events, [.turn(knob: 0, steps: 4), .turn(knob: 3, steps: -3)])
     }
     func testCounterWrapsAround() {
-        device.decode(report([.max, .min, 0, 0])); device.decode(report([.min + 1, .max - 1, 0, 0]))
+        let top = Int16.max, bottom = Int16.min
+        device.decode(report([top, bottom, 0, 0])); device.decode(report([bottom + 1, top - 1, 0, 0]))
         XCTAssertEqual(events, [.turn(knob: 0, steps: 2), .turn(knob: 1, steps: -2)], "past the limit it goes on, instead of jumping 65,536 counts")
     }
     func testPressing() {
