@@ -74,7 +74,7 @@ struct ContentView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 230)
-            Divider()
+            separator
             VStack(spacing: 16) {
                 if !c.audio.permission { permissionBanner }
                 if let mic = c.audio.strayMic { strayMicBanner(mic) }
@@ -83,15 +83,16 @@ struct ContentView: View {
                 pages
                 brightness
                 Spacer(minLength: 0)
-            }.padding(20).frame(minWidth: 540, maxWidth: .infinity)
-            Divider()
+            }.padding(20).frame(minWidth: 540, maxWidth: .infinity).foregroundStyle(.theme(Theme.ink))
+            separator
             Inspector(slot: slot).frame(width: 290)
         }
-        .frame(minWidth: 1070, minHeight: 600)
+        .frame(minWidth: 1070, minHeight: 630)
+        .background(.theme(Theme.window))
+        .toolbarBackground(.theme(Theme.window), for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Label(c.connected ? "Connected" : "Disconnected", systemImage: "circle.fill").labelStyle(.titleAndIcon).font(.callout)
-                    .foregroundStyle(c.connected ? .green : .secondary).padding(.horizontal, 8)
+                StatusLabel(on: c.connected, text: c.connected ? "Connected" : "Disconnected").font(.callout).padding(.horizontal, 8)
             }
             ToolbarItem {
                 Menu(c.profile.name) {
@@ -107,47 +108,48 @@ struct ContentView: View {
         .confirmationDialog("Delete the profile “\(c.profile.name)”?", isPresented: $confirmProfile) { Button("Delete", role: .destructive) { c.deleteProfile() } } message: { Text("Its pages will be deleted too.") }
         .confirmationDialog("Delete the page “\(c.page.name)”?", isPresented: $confirmPage) { Button("Delete", role: .destructive) { c.deletePage() } }
     }
+    private var separator: some View { Rectangle().fill(.theme(Theme.line)).frame(width: 1).ignoresSafeArea() }
     private var permissionBanner: some View {
         HStack {
             Image(systemName: "lock.fill")
-            Text("To control the volume of each app, macOS needs to allow system audio recording. The sound is not recorded.").font(.callout)
+            Text("To control the volume of each app, macOS needs to allow system audio recording. The sound is not recorded.").font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Allow") { c.audio.requestPermission() }.buttonStyle(.borderedProminent)
+            Button("Allow") { c.audio.requestPermission() }.buttonStyle(.borderedProminent).tint(.theme(Theme.accent))
             Button("System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
-        }.padding(12).background(.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+        }.padding(12).background(.theme(Theme.card), in: RoundedRectangle(cornerRadius: 10))
     }
     private func strayMicBanner(_ mic: String) -> some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill")
             Text("Discord is listening to \(mic), not to \(c.audio.micName). If Discord’s menu shows the right microphone, it is stuck and only reopening it helps.").font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Reopen Discord") { SystemActions.reopenDiscord() }.help("If you are in a call, you leave it and have to join again.")
+            Button("Reopen Discord") { SystemActions.reopenDiscord() }.buttonStyle(.borderedProminent).tint(.theme(Theme.accent)).help("If you are in a call, you leave it and have to join again.")
             Button("Don’t Warn") { c.config.settings.warnDiscordMic = false }.help("You can turn the warning back on in Settings.")
-        }.padding(12).background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+        }.padding(12).background(.theme(Theme.card), in: RoundedRectangle(cornerRadius: 10))
     }
     private var sidebar: some View {
         List {
             ForEach(palette, id: \.0) { group in
-                Section(group.0) {
+                Section {
                     ForEach(group.1) { e in
-                        HStack(spacing: 8) { Image(systemName: e.symbol).foregroundStyle(.tint).frame(width: 24); Text(e.name) }
+                        HStack(spacing: 8) { Image(systemName: e.symbol).foregroundStyle(.theme(Theme.soft)).frame(width: 24); Text(e.name).foregroundStyle(.theme(Theme.ink)) }
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { use(e.item) }
                             .onTapGesture { use(e.item) }
                             .draggable(e.item.json) { Label(e.name, systemImage: e.symbol).padding(8).background(.regularMaterial, in: Capsule()) }
                             .help("Click to use it on the selected item, or drag it to the screen")
                     }
-                }
+                } header: { Text(group.0).foregroundStyle(.theme(Theme.soft)) }
             }
-        }.listStyle(.sidebar)
+        }.listStyle(.sidebar).scrollContentBackground(.hidden).background(.theme(Theme.side))
     }
     private var brightness: some View {
         HStack(spacing: 10) {
-            Text("Screen brightness").foregroundStyle(.secondary)
-            Image(systemName: "sun.min.fill").foregroundStyle(.secondary)
-            Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0.rounded()) }), in: 1...100) { Text("Screen brightness") }.labelsHidden().frame(width: 220)
-            Image(systemName: "sun.max.fill").foregroundStyle(.secondary)
-            Text("\(c.config.settings.brightness)%").monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
+            Text("Screen brightness").foregroundStyle(.theme(Theme.soft))
+            Image(systemName: "sun.min.fill").foregroundStyle(.theme(Theme.soft))
+            Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0.rounded()) }), in: 1...100) { Text("Screen brightness") }.labelsHidden().tint(.theme(Theme.ink)).frame(width: 220)
+            Image(systemName: "sun.max.fill").foregroundStyle(.theme(Theme.soft))
+            Text("\(c.config.settings.brightness)%").monospacedDigit().foregroundStyle(.theme(Theme.soft)).frame(width: 42, alignment: .trailing)
         }.font(.callout).padding(.top, 6).help("Saved, and applied whenever the app or the device starts")
     }
     private var pages: some View {
@@ -155,12 +157,12 @@ struct ContentView: View {
             ForEach(Array(c.profile.pages.enumerated()), id: \.element.id) { i, p in
                 Button { c.pageIndex = i } label: {
                     Text(p.name).padding(.horizontal, 12).padding(.vertical, 5)
-                        .foregroundStyle(i == c.pageIndex ? Color.white : .primary)
-                        .background(i == c.pageIndex ? Color.accentColor : .secondary.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.theme(i == c.pageIndex ? Theme.onAccent : Theme.ink))
+                        .background(.theme(i == c.pageIndex ? Theme.accent : Theme.pill), in: Capsule())
                 }.buttonStyle(.plain).accessibilityAddTraits(i == c.pageIndex ? .isSelected : [])
             }
-            Button { c.addPage() } label: { Image(systemName: "plus") }.help("New page")
-            if c.profile.pages.count > 1 { Button { confirmPage = true } label: { Image(systemName: "trash") }.help("Delete page") }
+            Button { c.addPage() } label: { Image(systemName: "plus") }.help("New page").accessibilityLabel("New page")
+            if c.profile.pages.count > 1 { Button { confirmPage = true } label: { Image(systemName: "trash") }.help("Delete page").accessibilityLabel("Delete page") }
         }
     }
     /// Click in the palette: uses the selected item; if its kind does not match, the first empty slot.
@@ -195,6 +197,7 @@ struct PanelView: View {
         }
         .foregroundStyle(.white)
         .background { background }
+        .environment(\.colorScheme, .dark)   // like the device, whatever the Mac uses
         .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.4)))
         .frame(maxWidth: 580)
     }
@@ -273,7 +276,7 @@ struct Inspector: View {
                 if c.profile.useBackgroundColor { ColorPicker("Color", selection: Binding(get: { c.profile.backgroundColor.color }, set: { v in c.editProfile { $0.backgroundColor = RGB(v) } }), supportsOpacity: false) }
                 file("Background image", c.profile.backgroundImage) { v in c.editProfile { $0.backgroundImage = v } }
             }
-        }.formStyle(.grouped)
+        }.themedForm()
     }
     @ViewBuilder private func dial(_ i: Int) -> some View {
         let d = c.page.dials[i]
@@ -284,7 +287,7 @@ struct Inspector: View {
             case .crossfade(let a, let b):
                 appSlot("Left", a, not: b) { v in c.editPage { $0.dials[i].target = .crossfade(v, b) } }
                 appSlot("Right", b, not: a) { v in c.editPage { $0.dials[i].target = .crossfade(a, v) } }
-                Text("In the middle both play at the same level. Turn left to lower the second app, right to lower the first. Press the knob to go back to the middle.").font(.caption).foregroundStyle(.secondary)
+                Text("In the middle both play at the same level. Turn left to lower the second app, right to lower the first. Press the knob to go back to the middle.").font(.caption).foregroundStyle(.theme(Theme.soft))
             case .obs(let n):
                 Picker("Source", selection: Binding(get: { n }, set: { v in c.editPage { $0.dials[i].target = .obs(v) } })) {
                     Text("Choose…").tag(""); ForEach(options(c.obs.inputs, n), id: \.self) { Text($0).tag($0) }
@@ -295,24 +298,24 @@ struct Inspector: View {
                 Button("Use Current Level as 100%") { c.audio.useCurrentMicAsFull() }
                     .help("100% is the microphone’s standard volume, with no boost. To change it, adjust the microphone in System Settings > Sound > Input and click here.")
                 if c.audio.micAccess == .denied || c.audio.micAccess == .restricted {
-                    Text("To make the bar rise when you speak, allow Stream 100 to use the microphone in System Settings.").font(.caption).foregroundStyle(.secondary)
+                    Text("To make the bar rise when you speak, allow Stream 100 to use the microphone in System Settings.").font(.caption).foregroundStyle(.theme(Theme.soft))
                     Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!) }
                 } else {
-                    Text(!c.audio.micActive ? "This is the Mac’s main microphone. The bar moves while an app is using a microphone." : "This is the Mac’s main microphone. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.secondary)
-                    if c.audio.micBluetooth { Text("This is a Bluetooth microphone. While any app listens to it, the headset switches to call mode and everything sounds worse. To avoid that, turn on “Never use a Bluetooth microphone” in Settings, or choose another one in System Settings > Sound > Input.").font(.caption).foregroundStyle(.secondary) }
+                    Text(!c.audio.micActive ? "This is the Mac’s main microphone. The bar moves while an app is using a microphone." : "This is the Mac’s main microphone. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.theme(Theme.soft))
+                    if c.audio.micBluetooth { Text("This is a Bluetooth microphone. While any app listens to it, the headset switches to call mode and everything sounds worse. To avoid that, turn on “Never use a Bluetooth microphone” in Settings, or choose another one in System Settings > Sound > Input.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
                 }
-            case .system where !c.audio.systemAdjustable: Text("macOS can’t change the volume of the current output (common with monitors).").font(.caption).foregroundStyle(.secondary)
+            case .system where !c.audio.systemAdjustable: Text("macOS can’t change the volume of the current output (common with monitors).").font(.caption).foregroundStyle(.theme(Theme.soft))
             default: EmptyView()
             }
             if d.target != .none {
                 let s = c.state(i), fader = if case .crossfade = d.target { true } else { false }
-                Slider(value: Binding(get: { s.volume }, set: { c.setVolume(i, $0) })) { Text(fader ? "Balance" : "Volume") }.disabled(!s.available)
+                Slider(value: Binding(get: { s.volume }, set: { c.setVolume(i, $0) })) { Text(fader ? "Balance" : "Volume") }.tint(.theme(Theme.ink)).disabled(!s.available)
                 if fader { Button("Back to the Middle") { c.toggleMute(i) }.disabled(!s.available) }
                 else { Toggle("Mute", isOn: Binding(get: { s.muted }, set: { _ in c.toggleMute(i) })).disabled(!s.available) }
                 TextField("Name on screen", text: Binding(get: { d.label }, set: { v in c.editPage { $0.dials[i].label = v } }), prompt: Text(c.dialLabel(i)))
                 ColorPicker("Bar color", selection: Binding(get: { d.color.color }, set: { v in c.editPage { $0.dials[i].color = RGB(v) } }), supportsOpacity: false)
                 file("Icon", d.iconPath) { v in c.editPage { $0.dials[i].iconPath = v } }
-                Button("Clear Knob", role: .destructive) { c.editPage { $0.dials[i].target = .none; $0.dials[i].label = ""; $0.dials[i].iconPath = nil } }
+                Button(role: .destructive) { c.editPage { $0.dials[i].target = .none; $0.dials[i].label = ""; $0.dials[i].iconPath = nil } } label: { Text("Clear Knob").foregroundStyle(.theme(Theme.danger)) }.buttonStyle(.borderless)
             }
         }
     }
@@ -362,11 +365,11 @@ struct Inspector: View {
             LabeledContent("Action", value: b.action.title)
             switch b.action {
             case .muteDial(let n): channel(n) { set(.muteDial($0)) }
-            case .solo(let n): channel(n) { set(.solo($0)) }; Text("Silences the other controlled apps until you press it again.").font(.caption).foregroundStyle(.secondary)
+            case .solo(let n): channel(n) { set(.solo($0)) }; Text("Silences the other controlled apps until you press it again.").font(.caption).foregroundStyle(.theme(Theme.soft))
             case .muteDiscord:
-                if DiscordMute.allowed { Text("Presses Discord’s own mute button, even in the background.").font(.caption).foregroundStyle(.secondary) }
+                if DiscordMute.allowed { Text("Presses Discord’s own mute button, even in the background.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
                 else {
-                    Text("Without the Accessibility permission, the button mutes the microphone for the whole Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("Without the Accessibility permission, the button mutes the microphone for the whole Mac.").font(.caption).foregroundStyle(.theme(Theme.soft))
                     Button("Allow in Accessibility…") { SystemActions.askToType() }
                 }
             case .goToPage(let id): Picker("Page", selection: Binding(get: { id }, set: { set(.goToPage($0)) })) { Text("Choose…").tag(UUID?.none); ForEach(c.profile.pages) { Text($0.name).tag(Optional($0.id)) } }
@@ -379,13 +382,13 @@ struct Inspector: View {
             case .spotify(let a):
                 if case .play(let link) = a {
                     TextField("Link", text: Binding(get: { link }, set: { set(.spotify(.play($0))) }), prompt: Text("https://open.spotify.com/playlist/…"))
-                    Text("In Spotify, use Share > Copy link.").font(.caption).foregroundStyle(link.isEmpty || SpotifyControl.uri(link) != nil ? Color.secondary : .red)
+                    Text("In Spotify, use Share > Copy link.").font(.caption).foregroundStyle(.theme(link.isEmpty || SpotifyControl.uri(link) != nil ? Theme.soft : Theme.danger))
                 }
-                if !SpotifyControl.installed { Text("The Spotify app is not installed on this Mac.").font(.caption).foregroundStyle(.secondary) }
+                if !SpotifyControl.installed { Text("The Spotify app is not installed on this Mac.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
                 else if c.spotify.denied {
-                    Text("macOS is not letting Stream 100 control Spotify.").font(.caption).foregroundStyle(.secondary)
+                    Text("macOS is not letting Stream 100 control Spotify.").font(.caption).foregroundStyle(.theme(Theme.soft))
                     Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!) }
-                } else { Text("Works in the background with the Spotify app on this Mac. macOS asks for permission the first time.").font(.caption).foregroundStyle(.secondary) }
+                } else { Text("Works in the background with the Spotify app on this Mac. macOS asks for permission the first time.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
             case .obs(.scene(let s)): Picker("Scene", selection: Binding(get: { s }, set: { set(.obs(.scene($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.scenes, s), id: \.self) { Text($0).tag($0) } }; obsHint
             case .obs(.toggleMute(let s)): Picker("Source", selection: Binding(get: { s }, set: { set(.obs(.toggleMute($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.inputs, s), id: \.self) { Text($0).tag($0) } }; obsHint
             case .obs: obsHint
@@ -394,11 +397,11 @@ struct Inspector: View {
             if b.action != .none {
                 if c.config.settings.showButtonLabels { TextField("Name on screen", text: Binding(get: { b.label }, set: { v in c.editPage { $0.buttons[i].label = v } }), prompt: Text(c.buttonLabel(i))) }
                 file("Icon", b.iconPath) { v in c.editPage { $0.buttons[i].iconPath = v } }
-                Button("Clear Button", role: .destructive) { c.editPage { $0.buttons[i] = PadButton() } }
+                Button(role: .destructive) { c.editPage { $0.buttons[i] = PadButton() } } label: { Text("Clear Button").foregroundStyle(.theme(Theme.danger)) }.buttonStyle(.borderless)
             }
         }
     }
-    @ViewBuilder private var obsHint: some View { if !c.obs.connected { Text("Connect OBS in Settings → OBS.").font(.caption).foregroundStyle(.secondary) } }
+    @ViewBuilder private var obsHint: some View { if !c.obs.connected { Text("Connect OBS in Settings → OBS.").font(.caption).foregroundStyle(.theme(Theme.soft)) } }
     private func options(_ all: [String], _ current: String) -> [String] { current.isEmpty || all.contains(current) ? all : all + [current] }
     private func channel(_ n: Int, _ set: @escaping (Int) -> Void) -> some View {
         Picker("Channel", selection: Binding(get: { n }, set: set)) { ForEach(0..<4, id: \.self) { Text("\($0 + 1): \(c.dialLabel($0))").tag($0) } }

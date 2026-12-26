@@ -17,6 +17,8 @@ rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build $FLAGS --show-bin-path)/Stream100App" "$APP/Contents/MacOS/Stream100"
 strip -S "$APP/Contents/MacOS/Stream100"   # the debug symbols contain the folder names of the Mac that built it
 cp AppIcon.icns "$APP/Contents/Resources/"
+# The accent color, for what macOS draws by itself: focus rings, menus, tabs. Only Xcode has this tool; without it, those follow the Mac's own color.
+xcrun actool Assets.xcassets --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.4 --accent-color AccentColor --output-partial-info-plist /dev/null >/dev/null 2>&1 || echo "No Xcode: the system's accent color will be used."
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,6 +27,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Stream 100</string>
   <key>CFBundleExecutable</key><string>Stream100</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSAccentColorName</key><string>AccentColor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

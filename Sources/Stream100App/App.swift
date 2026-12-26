@@ -94,14 +94,14 @@ struct SettingsView: View {
         TabView {
             Form {
                 Section("Display") {
-                    Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0) }), in: 1...100) { Text("Brightness") }
+                    Slider(value: Binding(get: { Double(c.config.settings.brightness) }, set: { c.config.settings.brightness = Int($0) }), in: 1...100) { Text("Brightness") }.tint(.theme(Theme.ink))
                     Picker("Bar style", selection: $c.config.settings.meterStyle) { ForEach(1...4, id: \.self) { Text("Style \($0)").tag($0) } }
                     Toggle("Show sound level on the bars", isOn: $c.config.settings.showMeters)
                     Toggle("Show text below the buttons", isOn: $c.config.settings.showButtonLabels)
                     Picker("Dim when idle", selection: $c.config.settings.dimAfterMinutes) {
                         Text("Never").tag(0); ForEach([1, 5, 10, 30, 60], id: \.self) { Text("After \($0) min").tag($0) }
                     }
-                    Slider(value: Binding(get: { Double(c.config.settings.dimLevel) }, set: { c.config.settings.dimLevel = Int($0) }), in: 0...60) { Text("Dimmed brightness") }
+                    Slider(value: Binding(get: { Double(c.config.settings.dimLevel) }, set: { c.config.settings.dimLevel = Int($0) }), in: 0...60) { Text("Dimmed brightness") }.tint(.theme(Theme.ink))
                     Toggle("Turn off when the Mac is locked", isOn: $c.config.settings.offWhenLocked)
                 }
                 Section("Knobs") {
@@ -110,7 +110,7 @@ struct SettingsView: View {
                 Section("Microphone") {
                     Toggle("Warn when Discord uses another microphone", isOn: $c.config.settings.warnDiscordMic)
                     Toggle("Never use a Bluetooth microphone", isOn: $c.config.settings.avoidBluetoothMic)
-                    Text("macOS picks a headset’s microphone when it connects, and all sound gets worse while an app listens to it. With this on, Stream 100 goes back to the last microphone you used, or to another external or built-in one.").font(.caption).foregroundStyle(.secondary)
+                    Text("macOS picks a headset’s microphone when it connects, and all sound gets worse while an app listens to it. With this on, Stream 100 goes back to the last microphone you used, or to another external or built-in one.").font(.caption).foregroundStyle(.theme(Theme.soft))
                 }
                 let changed = c.audio.volumes.filter { $0.value != AppVolume() }.sorted { $0.key < $1.key }
                 if !changed.isEmpty {
@@ -128,9 +128,9 @@ struct SettingsView: View {
                         do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister(); loginError = nil } catch { loginError = error.localizedDescription }
                         login = SMAppService.mainApp.status == .enabled
                     }))
-                    if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
+                    if let loginError { Text(loginError).font(.caption).foregroundStyle(.theme(Theme.danger)) }
                 }
-            }.formStyle(.grouped).tabItem { Label("General", systemImage: "gearshape") }
+            }.themedForm().tabItem { Label("General", systemImage: "gearshape") }
             Form {
                 Section {
                     Toggle("Connect to OBS", isOn: $c.config.settings.obsEnabled)
@@ -138,12 +138,12 @@ struct SettingsView: View {
                     TextField("Port", value: $c.config.settings.obsPort, format: .number.grouping(.never))
                     SecureField("Password", text: $password, prompt: Text(Secret.read().isEmpty ? "No password saved" : "Saved in Keychain"))
                     HStack {
-                        Label(c.obs.connected ? "Connected" : c.obs.problem ?? "Disconnected", systemImage: "circle.fill").foregroundStyle(c.obs.connected ? .green : .secondary)
+                        StatusLabel(on: c.obs.connected, text: c.obs.connected ? "Connected" : c.obs.problem ?? "Disconnected")
                         Spacer()
                         Button("Save and Reconnect") { if !password.isEmpty { Secret.write(password); password = "" }; c.reconnectOBS() }
                     }
                 } footer: { Text("In OBS: Tools → WebSocket Server Settings → Enable.") }
-            }.formStyle(.grouped).tabItem { Label("OBS", systemImage: "record.circle") }
+            }.themedForm().tabItem { Label("OBS", systemImage: "record.circle") }
         }.frame(width: 480, height: 470)
     }
 }

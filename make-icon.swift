@@ -1,19 +1,33 @@
-// Draws the app icon: swift make-icon.swift <folder.iconset>
+// Draws the app icon, four level bars that end in a knob: swift make-icon.swift <folder.iconset>
 import AppKit
 let dir = CommandLine.arguments[1]
 try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor { NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
+// The shape is drawn on a grid of 200, which fills 824 of the 1024 px, with y pointing down.
+let shape = NSBezierPath()
+shape.move(to: NSPoint(x: 62, y: 0)); shape.line(to: NSPoint(x: 138, y: 0))
+shape.curve(to: NSPoint(x: 200, y: 62), controlPoint1: NSPoint(x: 182, y: 0), controlPoint2: NSPoint(x: 200, y: 18))
+shape.line(to: NSPoint(x: 200, y: 138))
+shape.curve(to: NSPoint(x: 138, y: 200), controlPoint1: NSPoint(x: 200, y: 182), controlPoint2: NSPoint(x: 182, y: 200))
+shape.line(to: NSPoint(x: 62, y: 200))
+shape.curve(to: NSPoint(x: 0, y: 138), controlPoint1: NSPoint(x: 18, y: 200), controlPoint2: NSPoint(x: 0, y: 182))
+shape.line(to: NSPoint(x: 0, y: 62))
+shape.curve(to: NSPoint(x: 62, y: 0), controlPoint1: NSPoint(x: 0, y: 18), controlPoint2: NSPoint(x: 18, y: 0))
+shape.close()
+let bars = NSBezierPath()
+bars.windingRule = .evenOdd
+for (i, top) in [CGFloat(86), 48, 109, 67.5].enumerated() {
+    let x = 33 + CGFloat(i) * 36
+    bars.appendRoundedRect(NSRect(x: x, y: top, width: 26, height: 158 - top), xRadius: 13, yRadius: 13)
+    bars.appendOval(in: NSRect(x: x + 6.5, y: top + 6.5, width: 13, height: 13))
+}
 for (pt, scale) in [16, 32, 128, 256, 512].flatMap({ [($0, 1), ($0, 2)] }) {
     let n = pt * scale, s = CGFloat(n) / 1024
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let t = NSAffineTransform(); t.scale(by: s); t.concat()
-    let box = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 186, yRadius: 186)
-    NSGradient(starting: NSColor(white: 0.2, alpha: 1), ending: NSColor(white: 0.07, alpha: 1))!.draw(in: box, angle: -90)
-    let colors = [NSColor(srgbRed: 0.95, green: 0.55, blue: 0.12, alpha: 1), NSColor(srgbRed: 0.25, green: 0.8, blue: 0.35, alpha: 1), NSColor(srgbRed: 0.24, green: 0.55, blue: 0.95, alpha: 1), NSColor(srgbRed: 0.67, green: 0.32, blue: 0.9, alpha: 1)]
-    for (i, h) in [CGFloat(0.55), 0.85, 0.4, 0.7].enumerated() {
-        let x = 232 + CGFloat(i) * 154
-        NSColor(white: 1, alpha: 0.13).setFill(); NSBezierPath(roundedRect: NSRect(x: x, y: 262, width: 98, height: 500), xRadius: 49, yRadius: 49).fill()
-        colors[i].setFill(); NSBezierPath(roundedRect: NSRect(x: x, y: 262, width: 98, height: 500 * h), xRadius: 49, yRadius: 49).fill()
-    }
+    let t = NSAffineTransform()
+    t.scale(by: s); t.translateX(by: 100, yBy: 924); t.scaleX(by: 4.12, yBy: -4.12); t.concat()
+    NSGradient(starting: rgb(0x94, 0x68, 0xF7), ending: rgb(0x62, 0x30, 0xD4))!.draw(in: shape, angle: 90)
+    NSColor.white.setFill(); bars.fill()
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/icon_\(pt)x\(pt)\(scale == 2 ? "@2x" : "").png"))
 }
