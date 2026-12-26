@@ -22,21 +22,13 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 
 - A Hercules Stream 100 (USB `06f8:e053`)
 - macOS 14.4 or later
-- Xcode 16 or later, only if you build it yourself
+- Xcode 16 or later, to build it
 
 It has been built and used on one Apple Silicon Mac with macOS 27. Other versions and Intel Macs should work but have not been tested.
 
 ## Install
 
-1. Download the zip from [Releases](https://github.com/gabrielfer/stream100-mac/releases/latest) and open it.
-2. Move **Stream 100** to Applications and open it. macOS blocks it the first time, because the app is not notarized by Apple.
-3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
-
-Only do this if you trust the source. macOS may ask for the permissions below again after each update.
-
-### Build it yourself
-
-This avoids the warning:
+There is no ready-made download yet, so you build it yourself:
 
 ```bash
 git clone https://github.com/gabrielfer/stream100-mac.git
@@ -64,7 +56,7 @@ The app has no analytics and no account. Sound is processed in memory and never 
 
 ## Known limits
 
-- **Less tested:** OBS (only against a simulated OBS server), Spotify playlists, sleep and wake.
+- **Less tested:** OBS (only against a simulated OBS server), Spotify playlists, sleep and wake. The button that mutes you on Discord has only been used with Discord in Portuguese.
 - **Discord:** if something in Discord covers its mute button, the app sends Discord's own shortcut (⌘⇧M) and also mutes the microphone Discord is using, because it can't confirm the result. If you quit Stream 100 in that state, the microphone stays muted; open it again and press the button.
 - **Bluetooth headsets:** if the headset's own microphone is the Mac's main one, macOS switches it to call mode whenever an app listens to it, and all sound gets worse or cuts for a moment. macOS also picks that microphone by itself every time the headset connects. Turn on **Settings > Never use a Bluetooth microphone** and Stream 100 goes back to the last microphone you used.
 - **Volume above 100%** is not available for apps.

@@ -323,7 +323,7 @@ final class AudioEngine: ObservableObject {
         if let s = micStandards[uid] { return s }
         guard let r = CA.get(d, kAudioDevicePropertyVolumeRangeDecibels, i, AudioValueRange()), r.mMaximum > 0 else { return 1 }   // the maximum is already 0 dB
         if r.mMinimum < 0, let zero = CA.get(d, kAudioDevicePropertyVolumeDecibelsToScalar, i, Float(0)), zero > 0.05, zero <= 1 { return Double(zero) }
-        // A preamp that only adds gain (Elgato Wave): there is no neutral point, so use the level it was at.
+        // A preamp that only adds gain: there is no neutral point, so use the level it was at.
         guard let now = CA.get(d, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, i, Float(0)), now > 0.02 else { return 1 }
         micStandards[uid] = Double(now)
         return Double(now)
