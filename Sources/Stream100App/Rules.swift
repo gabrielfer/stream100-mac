@@ -75,7 +75,12 @@ extension AppVolume {
     /// Turning the knob up unmutes; turning it down does not.
     func moved(to v: Double) -> AppVolume { AppVolume(volume: v, muted: muted && v <= volume) }
 }
+enum Screen { case on, dim, off }
 extension Settings {
+    /// What the device screen should be now. Locking the Mac only turns it off for those who asked for that.
+    func screen(turnedOff: Bool, locked: Bool, idle: TimeInterval) -> Screen {
+        turnedOff || locked && offWhenLocked ? .off : dimAfterMinutes > 0 && idle > Double(dimAfterMinutes) * 60 ? .dim : .on
+    }
     /// The volume after turning the knob by `counts`.
     func turned(_ v: Double, by counts: Int) -> Double { max(0, min(1, v + Double(counts) * step / Settings.countsPerStep / 100)) }
 }

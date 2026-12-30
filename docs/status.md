@@ -1,6 +1,6 @@
 # Status
 
-Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is public.
+Updated on 2026-12-30. Version 0.2, in daily use on one Mac. The source is public.
 
 **Waiting for:** nothing. The work asked for so far is finished.
 
@@ -21,7 +21,7 @@ Updated on 2026-12-26. Version 0.2, in daily use on one Mac. The source is publi
 - Picking a control never replaces a knob or button that was not selected
 - Changing the sound output, including Bluetooth headsets turned off and on: the apps get their sound back in about half a second, and their volumes are kept
 - Sleep and wake: on 2026-12-26 the Mac slept with the app open, and the sound and the device came back by themselves
-- Tests: 57, about 17% of the lines. They cover the screen commands, the device reports, saved settings, volume and mute rules, where a picked control goes, and OBS. Twelve bugs added on purpose were all caught. GitHub runs them on every push, after the push, so a failure warns but does not block
+- Tests: 60, about 17% of the lines. They cover the screen commands, the device reports, saved settings, volume and mute rules, when the screen turns off, where a picked control goes, and OBS. Twelve bugs added on purpose were all caught. GitHub runs them on every push, after the push, so a failure warns but does not block
 - `build.sh` always prefers the Apple Development certificate, so a second certificate on the Mac does not reset the permissions
 
 ## Decisions

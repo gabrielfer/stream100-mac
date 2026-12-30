@@ -202,7 +202,7 @@ struct Settings: Codable, Hashable {
     var warnDiscordMic: Bool { get { discordMicWarning ?? true } set { discordMicWarning = newValue } }
     var dimAfterMinutes = 10    // 0 = never
     var dimLevel = 15
-    var offWhenLocked = true
+    var offWhenLocked = false
     var obsEnabled = false
     var obsHost = "127.0.0.1"
     var obsPort = 4455

@@ -31,7 +31,6 @@ final class Controller: ObservableObject {
     private var shownVolume = [String](repeating: "", count: 4), shownLabel = [String](repeating: "", count: 8), shownIcon = [String](repeating: "", count: 8), shownLED = [Int](repeating: -1, count: 4)
     private var peaks = [(Double, Double)](repeating: (0, 0), count: 4), holds = [(Double, Double)](repeating: (0, 0), count: 4), silent = true
     private var pushRestore: Bool?
-    private enum Screen { case on, dim, off }
 
     var profileIndex: Int { config.profiles.firstIndex { $0.id == config.active } ?? 0 }
     var profile: Profile { config.profiles[profileIndex] }
@@ -336,8 +335,7 @@ final class Controller: ObservableObject {
 
     // MARK: screen
     private func updateScreen() {
-        let idle = Date().timeIntervalSince(lastInput), s = config.settings
-        let want: Screen = forcedOff || (locked && s.offWhenLocked) ? .off : s.dimAfterMinutes > 0 && idle > Double(s.dimAfterMinutes) * 60 ? .dim : .on
+        let want = config.settings.screen(turnedOff: forcedOff, locked: locked, idle: Date().timeIntervalSince(lastInput))
         if want != screen { screen = want; sendBrightness() }
     }
     private func sendBrightness() {

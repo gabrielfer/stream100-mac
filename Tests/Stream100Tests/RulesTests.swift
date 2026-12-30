@@ -162,3 +162,22 @@ final class PlaceTests: XCTestCase {
         XCTAssertNil(PaletteItem.button(.muteAll).place(selected: .dial(0), on: p))
     }
 }
+
+/// What the device screen does by itself.
+final class ScreenTests: XCTestCase {
+    func testLockingTheMacKeepsTheScreenOn() {
+        let s = Settings()
+        XCTAssertEqual(s.screen(turnedOff: false, locked: true, idle: 0), .on)
+        XCTAssertEqual(s.screen(turnedOff: false, locked: true, idle: 601), .dim)
+    }
+    func testItTurnsOffWithTheMacForThoseWhoWantIt() {
+        var s = Settings(); s.offWhenLocked = true
+        XCTAssertEqual(s.screen(turnedOff: false, locked: true, idle: 0), .off)
+        XCTAssertEqual(s.screen(turnedOff: false, locked: false, idle: 0), .on)
+    }
+    func testTheButtonTurnsItOffAndNeverMeansNoDimming() {
+        var s = Settings(); s.dimAfterMinutes = 0
+        XCTAssertEqual(s.screen(turnedOff: true, locked: false, idle: 0), .off)
+        XCTAssertEqual(s.screen(turnedOff: false, locked: false, idle: 99_999), .on)
+    }
+}
