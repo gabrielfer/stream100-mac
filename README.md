@@ -12,7 +12,7 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 - **Buttons:** mute (microphone, one channel, system, everything), mute yourself on Discord, hold to mute, hold to talk, solo a channel, play/pause and tracks, pages and profiles, keyboard shortcuts, open an app, file or website, turn off the screen, and OBS actions.
 - **Spotify:** play/pause, next, previous, shuffle, repeat, or start a playlist, with the Spotify app on this Mac. No login.
 - **Crossfader:** one knob between two apps. Turning it one way lowers the other app; pressing it goes back to the middle.
-- **Discord microphone warning:** Discord sometimes keeps listening to an old microphone while its menu shows the right one. Stream 100 tells you when that happens.
+- **Discord microphone warning:** Discord sometimes keeps listening to an old microphone while its menu shows the right one. When Discord listens to a microphone other than the Mac’s main one, the microphone knob shows “Not on Discord”, because it does not control what Discord hears.
 - **Screen:** icons, names, volume and live sound level for each knob, with your own colors, icons and background.
 - **Microphone bar:** follows the Mac's main microphone. While any app is using a microphone, the bar rises and the icon turns green when you speak, even if you are muted on Discord.
 - **Pages and profiles:** as many layouts as you want.

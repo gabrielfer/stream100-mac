@@ -399,7 +399,7 @@ final class Controller: ObservableObject {
         for i in 0..<4 {
             let d = page.dials[i], s = state(i)
             let percent = percentUntil[i].map { $0 > Date() } ?? false
-            label(&quick, 0, i, d.target == .none ? "" : percent ? volumeText(i) : s.muted ? "Muted" : stray(i) ? "Discord mic?" : dialLabel(i), percent ? .white : s.muted ? .systemRed : stray(i) ? .systemOrange : .white)
+            label(&quick, 0, i, d.target == .none ? "" : percent ? volumeText(i) : s.muted ? "Muted" : stray(i) ? "Not on Discord" : dialLabel(i), percent ? .white : s.muted ? .systemRed : stray(i) ? .systemOrange : .white)
             let talking = d.target == .microphone && meters.speaking
             icon(&quick, 0, i, "\(dialIconKey(i))|\(s.muted)|\(s.available)|\(talking)|\(stray(i))") { dialIcon(i, muted: s.muted, talking: talking) }
             let b = page.buttons[i], on = isActive(b.action)
