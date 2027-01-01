@@ -40,6 +40,9 @@ extension Surface {
     /// Calls back with the app in front, now and at every change. Stream 100 itself does not count.
     func followForeground(_ f: @escaping @MainActor (AppRef) -> Void)
     func followLock(_ f: @escaping @MainActor (Bool) -> Void)
+    /// Nil for an app that is not on this Mac.
+    func icon(app id: String) -> NSImage?
+    func icon(file path: String) -> NSImage
     // What the windows ask.
     var canType: Bool { get }
     var hasSpotify: Bool { get }
@@ -436,15 +439,14 @@ final class Controller: ObservableObject {
         let d = page.dials[i]
         if let p = d.iconPath, let img = NSImage(contentsOfFile: p) { return img }
         let id: String? = switch d.target { case .apps(let a) where a.count == 1: a[0].bundleID; case .foreground: foreground?.bundleID; default: nil }
-        return id.flatMap(Self.appIcon)
+        return id.flatMap(desk.icon(app:))
     }
     func buttonImage(_ i: Int) -> NSImage? {
         let b = page.buttons[i]
         if let p = b.iconPath, let img = NSImage(contentsOfFile: p) { return img }
-        if case .launch(let p) = b.action, !p.isEmpty { return NSWorkspace.shared.icon(forFile: p) }
+        if case .launch(let p) = b.action, !p.isEmpty { return desk.icon(file: p) }
         return nil
     }
-    static func appIcon(_ id: String) -> NSImage? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { NSWorkspace.shared.icon(forFile: $0.path) } }
     func dialIcon(_ i: Int, muted: Bool, talking: Bool) -> CGImage? {
         let t = page.dials[i].target; if t == .none { return nil }
         if let img = dialImage(i) { return draw32(img, alpha: muted ? 0.35 : 1) }

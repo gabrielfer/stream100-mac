@@ -10,7 +10,7 @@ Updated on 2027-01-01. Version 0.2, in daily use on one Mac. The source is publi
 - [ ] The button that mutes you on Discord, with Discord in a language other than Portuguese
 - [ ] Opening at login, after a restart
 - [ ] VoiceOver itself. What it reads was checked: every control has its own name, and the copy of the screen also tells the volume, what is muted and what is selected
-- [ ] Intel Macs, and using the device on macOS 14, 15 or 26. GitHub only builds the app and runs the tests on 15 and 26
+- [ ] Intel Macs, and using the device on macOS 14, 15 or 26. GitHub only builds the app and runs the tests, on Intel Macs with 15 and 26
 
 ## Done
 
@@ -38,6 +38,7 @@ Updated on 2027-01-01. Version 0.2, in daily use on one Mac. The source is publi
 | Microphone | 100% on the knob is the normal level, not a boost |
 | Look | Neutral grays, system font and one purple accent, in light and dark |
 | Window | ⌘W leaves the Dock, ⌘Q quits and turns the device off |
+| GitHub | Tests run on its Intel Macs, and not when only documents change. The Apple Silicon ones are sometimes all taken, and after 15 minutes of waiting GitHub reports a failure without running anything. Run `./coverage.sh` on an Apple Silicon Mac before publishing |
 | Branches | Only `main` stays; merged branches are deleted |
 
 ## Learned
@@ -49,4 +50,6 @@ Updated on 2027-01-01. Version 0.2, in daily use on one Mac. The source is publi
 - SwiftUI never builds an empty `Commands`, so it can't be used to keep `openWindow`. The menu bar icon is always there, and keeps it.
 - New settings must be optional, or older settings files stop loading.
 - A test that fails once in a hundred runs is a wrong test. Run them many times at once, on a busy Mac, before publishing.
+- A test waits for what should happen, never for an amount of time: GitHub's Macs are several times slower. `taskpolicy -b xcrun xctest <bundle>`, a few at once, shows here what would fail there.
+- On a virtual Mac, asking macOS for an app's icon may never return. The tests draw their own.
 - Older Swift versions give up on long expressions that the newest one accepts. Only GitHub shows that.

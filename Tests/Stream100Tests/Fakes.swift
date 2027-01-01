@@ -156,6 +156,9 @@ final class FakeSurface: Surface {
     func open(link: String) { orders.append("browse \(link)") }
     func followForeground(_ f: @escaping @MainActor (AppRef) -> Void) { front = f }
     func followLock(_ f: @escaping @MainActor (Bool) -> Void) { lock = f }
+    // Not the real icons: on a virtual Mac, the part of macOS that draws them may never answer.
+    func icon(app id: String) -> NSImage? { id == "com.apple.finder" ? icon(file: id) : nil }
+    func icon(file path: String) -> NSImage { NSImage(size: NSSize(width: 64, height: 64), flipped: false) { NSColor.systemBlue.setFill(); $0.fill(); return true } }
     var canType = false, hasSpotify = true, opensAtLogin = false, password = "", picks: [URL] = [], refusal: Error?
     func openAtLogin(_ on: Bool) throws { if let refusal { throw refusal }; opensAtLogin = on }
     func choose(_ types: [UTType], in folder: URL?) -> URL? { orders.append("choose \(types.map(\.identifier).joined(separator: " "))"); return picks.isEmpty ? nil : picks.removeFirst() }

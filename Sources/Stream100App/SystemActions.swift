@@ -64,6 +64,8 @@ enum SystemActions {
             mac.addObserver(forName: .init(n), object: nil, queue: .main) { _ in MainActor.assumeIsolated { f(v) } }
         }
     }
+    func icon(app id: String) -> NSImage? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { icon(file: $0.path) } }
+    func icon(file path: String) -> NSImage { NSWorkspace.shared.icon(forFile: path) }
     var canType: Bool { SystemActions.canType }
     var hasSpotify: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: SpotifyControl.bundleID) != nil }
     var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }

@@ -17,7 +17,7 @@ import XCTest
         let clock = clock, obs = OBSClient(); obs.password = { "" }
         c = Controller(config: config, mac: mac, device: FakeSurface(), desk: desk, discord: DiscordMute(chat, clock: { clock.now }), spotify: SpotifyControl(player), obs: obs, clock: { clock.now })
     }
-    private func open(_ v: some View, width: Double = 1120, height: Double = 1000) async { r?.close(); r = Robot(v.environmentObject(c), width: width, height: height); await r.settle(); await r.settle() }
+    private func open(_ v: some View, width: Double = 1120, height: Double = 1000, toolbar: Bool = false) async { r?.close(); r = Robot(v.environmentObject(c), width: width, height: height, toolbar: toolbar); await r.settle(); await r.settle() }
     private func inspect(_ target: DialTarget) async { make { $0.profiles[0].pages[0].dials[0].target = target }; await open(Inspector(slot: .dial(0)), width: 320, height: 1400) }
     private func inspect(_ action: ButtonAction, _ edit: (inout Config) -> Void = { _ in }) async { make { $0.profiles[0].pages[0].buttons[0].action = action; edit(&$0) }; await open(Inspector(slot: .button(0)), width: 320, height: 1400) }
     private var dial: Dial { c.page.dials[0] }
@@ -36,13 +36,13 @@ import XCTest
     }
     func testAnOutputWithoutVolume() async { mac.gear[FakeSound.speakers]!.volume = nil; await inspect(.system); XCTAssertTrue(r.shows("can’t change the volume of the current output")) }
     func testTheAppsOfAKnob() async {
-        await inspect(.apps([music])); var offers = await r.menu("Add App")?.items.map(\.title); XCTAssertEqual(offers, ["Game", "", "Choose from Applications…"], "not the one it already has")
-        await r.choose("Game", in: "Add App"); XCTAssertEqual(dial.target, .apps([music, game])); await r.press("Remove Music"); XCTAssertEqual(dial.target, .apps([game])); offers = await r.menu("Add App")?.items.map(\.title); XCTAssertEqual(offers?.first, "Music (playing)")
+        await inspect(.apps([music])); var offers = await r.offers("Add App"); XCTAssertEqual(offers, ["Game", "", "Choose from Applications…"], "not the one it already has")
+        await r.choose("Game", in: "Add App"); XCTAssertEqual(dial.target, .apps([music, game])); await r.press("Remove Music"); XCTAssertEqual(dial.target, .apps([game])); offers = await r.offers("Add App"); XCTAssertEqual(offers?.first, "Music (playing)")
         desk.picks = [finder, finder, URL(fileURLWithPath: "/tmp")]; for _ in 0..<3 { await r.choose("Choose from Applications…", in: "Add App") }
         guard case .apps(let all) = dial.target else { return XCTFail() }; XCTAssertEqual(all.map(\.bundleID), ["game", "com.apple.finder"], "once, and only apps"); await r.slide("Volume", to: 0.5); XCTAssertEqual(c.audio.volume("game").volume, 0.5)
     }
     func testTheCrossfader() async {
-        await inspect(.crossfade(nil, nil)); await r.choose("Music (playing)", in: "Left: Choose…"); XCTAssertEqual(dial.target, .crossfade(music, nil)); let offers = await r.menu("Right: Choose…")?.items.map(\.title); XCTAssertEqual(offers, ["Game", "", "Choose from Applications…"], "not the one on the other side")
+        await inspect(.crossfade(nil, nil)); await r.choose("Music (playing)", in: "Left: Choose…"); XCTAssertEqual(dial.target, .crossfade(music, nil)); let offers = await r.offers("Right: Choose…"); XCTAssertEqual(offers, ["Game", "", "Choose from Applications…"], "not the one on the other side")
         await r.choose("Game", in: "Right: Choose…"); XCTAssertEqual(dial.target, .crossfade(music, game)); await r.slide("Balance", to: 1); XCTAssertEqual(c.audio.volume("music").volume, 0); await r.press("Back to the Middle"); XCTAssertEqual(c.audio.volume("music").volume, 1); XCTAssertFalse(r.has("Mute"), "it mutes nothing")
         desk.picks = [finder, finder]; await r.choose("Choose from Applications…", in: "Left: Music"); await r.choose("Choose from Applications…", in: "Right: Game"); guard case .crossfade(let a, let b) = dial.target else { return XCTFail() }; XCTAssertEqual(a?.bundleID, "com.apple.finder"); XCTAssertEqual(b, game, "never the same on both sides")
     }
@@ -54,7 +54,7 @@ import XCTest
     }
     func testASourceOfOBS() async throws {
         let server = try FakeOBS(password: ""); defer { server.stop() }; await inspect(.obs("Old mic")); XCTAssertTrue(r.shows("Connect OBS in Settings")); c.obs.configure(enabled: true, host: "127.0.0.1", port: server.port); await eventually("connected") { c.obs.inputs.count == 2 && c.obs.scenes.count == 2 }
-        await open(Inspector(slot: .dial(0)), width: 320); XCTAssertFalse(r.shows("Connect OBS")); let offers = await r.menu("Source")?.items.map(\.title); XCTAssertEqual(offers, ["Choose…", "Desktop", "Mic", "Old mic"], "the chosen one stays, even if OBS no longer has it"); await r.choose("Mic", in: "Source"); XCTAssertEqual(dial.target, .obs("Mic"))
+        await open(Inspector(slot: .dial(0)), width: 320); XCTAssertFalse(r.shows("Connect OBS")); let offers = await r.offers("Source"); XCTAssertEqual(offers, ["Choose…", "Desktop", "Mic", "Old mic"], "the chosen one stays, even if OBS no longer has it"); await r.choose("Mic", in: "Source"); XCTAssertEqual(dial.target, .obs("Mic"))
         c.editPage { $0.buttons[0].action = .obs(.scene("")) }; await open(Inspector(slot: .button(0)), width: 320); await r.choose("Break", in: "Scene"); XCTAssertEqual(action, .obs(.scene("Break")))
         c.editPage { $0.buttons[0].action = .obs(.toggleMute("")) }; await open(Inspector(slot: .button(0)), width: 320); await r.choose("Desktop", in: "Source"); XCTAssertEqual(action, .obs(.toggleMute("Desktop")))
         c.obs.configure(enabled: false, host: "", port: 0); c.editPage { $0.buttons[0].action = .obs(.toggleStream) }; await open(Inspector(slot: .button(0)), width: 320); XCTAssertTrue(r.shows("Connect OBS"))
@@ -67,7 +67,7 @@ import XCTest
     }
     func testButtonsThatActOnAKnob() async {
         for (from, to) in [(.muteDial(0), .muteDial(2)), (.solo(0), .solo(2))] as [(ButtonAction, ButtonAction)] {
-            await inspect(from) { $0.profiles[0].pages[0].dials[2].target = .apps([AppRef(bundleID: "music", name: "Music")]) }; let offers = await r.menu("Channel")?.items.map(\.title); XCTAssertEqual(offers, ["1: Empty", "2: Empty", "3: Music", "4: Empty"]); await r.choose("3: Music", in: "Channel"); XCTAssertEqual(action, to)
+            await inspect(from) { $0.profiles[0].pages[0].dials[2].target = .apps([AppRef(bundleID: "music", name: "Music")]) }; let offers = await r.offers("Channel"); XCTAssertEqual(offers, ["1: Empty", "2: Empty", "3: Music", "4: Empty"]); await r.choose("3: Music", in: "Channel"); XCTAssertEqual(action, to)
         }
     }
     func testButtonsThatGoSomewhere() async {
@@ -97,33 +97,33 @@ import XCTest
 
     // MARK: the whole window
     func testThePalette() async {
-        make(); await open(ContentView()); await r.press("System volume"); XCTAssertEqual(c.page.dials[0].target, .system); XCTAssertEqual(r.value("Knob 1: System"), "50%"); await eventually("the panel on the right follows") { r.value("Controls") == "System" }
+        make(); await open(ContentView(), toolbar: true); await r.press("System volume"); XCTAssertEqual(c.page.dials[0].target, .system); XCTAssertEqual(r.value("Knob 1: System"), "50%"); await eventually("the panel on the right follows") { r.value("Controls") == "System" }
         await r.press("Mute all"); XCTAssertEqual(c.page.buttons[0].action, .muteAll, "a button goes to the first empty place"); await r.press("Knob 3: Empty"); await r.press("Microphone"); XCTAssertEqual(c.page.dials[2].target, .microphone)
         await r.press("Button 3: Empty"); await r.press("Play/Pause"); XCTAssertEqual(c.page.buttons[2].action, .playPause); for i in 0..<4 { c.editPage { $0.dials[i].target = .system } }; await r.press("Focused app"); XCTAssertEqual(desk.orders, ["beep"], "no empty knob, and a button is selected"); XCTAssertTrue(c.page.dials.allSatisfy { $0.target == .system })
     }
     func testTheMouse() async {
-        make(); await open(ContentView()); await r.press("Button 2: Empty"); await r.tap("Mute all"); XCTAssertEqual(c.page.buttons[1].action, .muteAll); await r.drop(PaletteItem.dial(.system).json, on: "Knob 4: Empty"); await eventually("dropped") { c.page.dials[3].target == .system }
+        make(); await open(ContentView(), toolbar: true); await r.press("Button 2: Empty"); await r.tap("Mute all"); XCTAssertEqual(c.page.buttons[1].action, .muteAll); await r.drop(PaletteItem.dial(.system).json, on: "Knob 4: Empty"); await eventually("dropped") { c.page.dials[3].target == .system }
         await r.drop(PaletteItem.button(.playPause).json, on: "Knob 1: Empty"); await eventually("a button does not fit in a knob") { desk.orders == ["beep"] }; await r.drop("some text", on: "Knob 1: Empty"); XCTAssertEqual(c.page.dials[0].target, .none)
     }
     func testTheMicrophoneTurnsGreen() async {
-        mac.launch("call", records: [FakeSound.desk]); make { $0.profiles[0].pages[0].dials[0].target = .microphone }; await open(ContentView()); c.audio.configure(apps: [], systemMeter: false, micMeter: true, solo: nil); c.audio.checkMic(); let green = { [unowned self] in r.points { $1 > $0 + 0.25 && $1 > $2 + 0.25 } }, before = green()
+        mac.launch("call", records: [FakeSound.desk]); make { $0.profiles[0].pages[0].dials[0].target = .microphone }; await open(ContentView(), toolbar: true); c.audio.configure(apps: [], systemMeter: false, micMeter: true, solo: nil); c.audio.checkMic(); let green = { [unowned self] in r.points { $1 > $0 + 0.25 && $1 > $2 + 0.25 } }, before = green()
         for _ in 0..<40 { mac.meters.last?.peak = 0.4; clock.pass(0.05); c.tick() }; XCTAssertTrue(c.meters.speaking); await r.settle(); XCTAssertGreaterThan(green(), before + 20, "the icon, when you speak")
     }
     func testThePages() async {
-        make(); await open(ContentView()); XCTAssertFalse(r.has("Delete page"), "the last one stays"); await r.press("New page"); XCTAssertEqual(c.profile.pages.map(\.name), ["Main", "Page 2"]); XCTAssertEqual(c.pageIndex, 1); await r.press("Main"); XCTAssertEqual(c.pageIndex, 0)
-        await r.press("Delete page"); XCTAssertEqual(c.profile.pages.count, 2, "asks first"); await r.press("Delete"); await eventually("deleted") { c.profile.pages.map(\.name) == ["Page 2"] }; await r.slide("Screen brightness", to: 30); XCTAssertEqual(c.config.settings.brightness, 30); XCTAssertTrue(r.shows("30%"))
+        make(); await open(ContentView(), toolbar: true); XCTAssertFalse(r.has("Delete page"), "the last one stays"); await r.press("New page"); XCTAssertEqual(c.profile.pages.map(\.name), ["Main", "Page 2"]); XCTAssertEqual(c.pageIndex, 1); await r.press("Main"); XCTAssertEqual(c.pageIndex, 0)
+        await r.press("Delete page"); XCTAssertEqual(c.profile.pages.count, 2, "asks first"); await r.press("Delete"); await eventually("deleted") { c.profile.pages.map(\.name) == ["Page 2"] }; await r.slide("Screen brightness", to: 30, in: 1...100); XCTAssertEqual(c.config.settings.brightness, 30); XCTAssertTrue(r.shows("30%"))
     }
     func testTheProfiles() async {
-        make(); await open(ContentView()); await r.choose("New Profile", in: "Home"); XCTAssertEqual(c.profile.name, "Profile 2"); await r.choose("Duplicate Profile", in: "Profile 2"); XCTAssertEqual(c.profile.name, "Profile 2 copy"); await r.choose("Home", in: "Profile 2 copy"); XCTAssertEqual(c.profile.name, "Home")
+        make(); await open(ContentView(), toolbar: true); await r.choose("New Profile", in: "Home"); XCTAssertEqual(c.profile.name, "Profile 2"); await r.choose("Duplicate Profile", in: "Profile 2"); XCTAssertEqual(c.profile.name, "Profile 2 copy"); await r.choose("Home", in: "Profile 2 copy"); XCTAssertEqual(c.profile.name, "Home")
         await r.choose("Delete Profile…", in: "Home"); XCTAssertEqual(c.config.profiles.count, 3, "asks first"); await r.press("Delete"); await eventually("deleted") { c.config.profiles.map(\.name) == ["Profile 2", "Profile 2 copy"] }
     }
     func testTheWarnings() async {
-        mac.canRecordApps = false; make { $0.settings.warnDiscordMic = true; $0.profiles[0].pages[0].dials[0].target = .apps([AppRef(bundleID: "music", name: "Music")]) }; await open(ContentView()); XCTAssertEqual(r.value("Knob 1: Music"), "unavailable"); await r.press("System Settings"); XCTAssertEqual(desk.orders, ["settings recording"]); await r.press("Allow"); XCTAssertFalse(r.has("Allow")); XCTAssertEqual(r.value("Knob 1: Music"), "100%")
-        mac.launch(DiscordMute.bundleID, records: [FakeSound.builtIn]); c.audio.watchDiscordMic = true; c.audio.checkMic(); clock.pass(4); c.audio.checkMic(); await open(ContentView()); XCTAssertTrue(r.shows("Discord is listening to Mac mic, not to Desk mic")); await r.press("Reopen Discord"); XCTAssertEqual(desk.orders.last, "reopen Discord"); await r.press("Don’t Warn"); XCTAssertFalse(c.config.settings.warnDiscordMic); XCTAssertFalse(r.has("Reopen Discord"))
+        mac.canRecordApps = false; make { $0.settings.warnDiscordMic = true; $0.profiles[0].pages[0].dials[0].target = .apps([AppRef(bundleID: "music", name: "Music")]) }; await open(ContentView(), toolbar: true); XCTAssertEqual(r.value("Knob 1: Music"), "unavailable"); await r.press("System Settings"); XCTAssertEqual(desk.orders, ["settings recording"]); await r.press("Allow"); XCTAssertFalse(r.has("Allow")); XCTAssertEqual(r.value("Knob 1: Music"), "100%")
+        mac.launch(DiscordMute.bundleID, records: [FakeSound.builtIn]); c.audio.watchDiscordMic = true; c.audio.checkMic(); clock.pass(4); c.audio.checkMic(); await open(ContentView(), toolbar: true); XCTAssertTrue(r.shows("Discord is listening to Mac mic, not to Desk mic")); await r.press("Reopen Discord"); XCTAssertEqual(desk.orders.last, "reopen Discord"); await r.press("Don’t Warn"); XCTAssertFalse(c.config.settings.warnDiscordMic); XCTAssertFalse(r.has("Reopen Discord"))
     }
     func testTheReplicaOfTheScreen() async {
         make { $0.settings.showButtonLabels = true; $0.profiles[0].useBackgroundColor = true; $0.profiles[0].pages[0].dials[0].target = .microphone; $0.profiles[0].pages[0].dials[1].target = .system; $0.profiles[0].pages[0].buttons[0].action = .muteMicrophone; $0.profiles[0].pages[0].buttons[1].action = .launch("/System/Library/CoreServices/Finder.app") }
-        await open(ContentView()); XCTAssertEqual(r.value("Button 1: Mute mic"), ""); c.audio.setMic(muted: true); c.audio.setSystem(muted: true); await eventually("red") { r.value("Button 1: Mute mic") == "On" }; XCTAssertEqual(r.value("Knob 1: Microphone"), "Muted"); XCTAssertEqual(r.value("Knob 2: System"), "Muted"); XCTAssertTrue(r.shows("Disconnected"))
+        await open(ContentView(), toolbar: true); XCTAssertEqual(r.value("Button 1: Mute mic"), ""); c.audio.setMic(muted: true); c.audio.setSystem(muted: true); await eventually("red") { r.value("Button 1: Mute mic") == "On" }; XCTAssertEqual(r.value("Knob 1: Microphone"), "Muted"); XCTAssertEqual(r.value("Knob 2: System"), "Muted"); XCTAssertTrue(r.shows("Disconnected"))
         (c.device as! FakeSurface).onConnection?(true); await eventually("connected") { r.shows("Connected") }; c.editProfile { $0.backgroundImage = "/System/Library/CoreServices/DefaultDesktop.heic" }; await r.settle(); XCTAssertTrue(r.has("Knob 1: Microphone"))
     }
     func testTheKeyboard() async throws {
@@ -141,7 +141,7 @@ import XCTest
     // MARK: settings and menu bar
     func testTheSettings() async {
         make { $0.appVolumes = ["com.apple.finder": AppVolume(volume: 0.5), "gone": AppVolume(muted: true), "same": AppVolume()] }; await open(SettingsView(), width: 480, height: 1400); let s = { [unowned self] in c.config.settings }
-        await r.slide("Brightness", to: 40); XCTAssertEqual(s().brightness, 40); await r.slide("Dimmed brightness", to: 5); XCTAssertEqual(s().dimLevel, 5); await r.choose("Style 2", in: "Bar style"); XCTAssertEqual(s().meterStyle, 2); await r.choose("Never", in: "Dim when idle"); XCTAssertEqual(s().dimAfterMinutes, 0); await r.choose("Fast", in: "Sensitivity"); XCTAssertEqual(s().step, 4)
+        await r.slide("Brightness", to: 40, in: 1...100); XCTAssertEqual(s().brightness, 40); await r.slide("Dimmed brightness", to: 5, in: 0...60); XCTAssertEqual(s().dimLevel, 5); await r.choose("Style 2", in: "Bar style"); XCTAssertEqual(s().meterStyle, 2); await r.choose("Never", in: "Dim when idle"); XCTAssertEqual(s().dimAfterMinutes, 0); await r.choose("Fast", in: "Sensitivity"); XCTAssertEqual(s().step, 4)
         await toggles("Show sound level on the bars") { s().showMeters }; await toggles("Show text below the buttons") { s().showButtonLabels }; await toggles("Turn off when the Mac is locked") { s().offWhenLocked }; await toggles("Warn when Discord uses another microphone") { s().warnDiscordMic }; await toggles("Never use a Bluetooth microphone") { s().avoidBluetoothMic }
         XCTAssertTrue(r.shows("50%")); XCTAssertTrue(r.has("Reset gone to 100%"), "an app that is gone keeps its identifier"); XCTAssertFalse(r.has("Reset same to 100%")); await r.press("Reset gone to 100%"); await r.press("Reset Finder to 100%"); XCTAssertTrue(c.audio.volumes.values.allSatisfy { $0 == AppVolume() }); await eventually("gone") { !r.shows("Changed volumes") }
         await toggles("Open at login") { desk.opensAtLogin }; desk.refusal = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "not allowed here"]); await r.press("Open at login"); XCTAssertTrue(r.shows("not allowed here")); XCTAssertEqual(r.value("Open at login"), "0", "shows how it really is")

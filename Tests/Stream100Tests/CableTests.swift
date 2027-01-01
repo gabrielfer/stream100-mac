@@ -18,7 +18,7 @@ final class CableTests: XCTestCase {
     }
     override func tearDown() { device.stop(); XCTAssertEqual(fake_usb_opened(), 0, "nothing stays open") }
 
-    private func wait(_ what: String, _ seconds: Double = 5, line: UInt = #line, _ ok: () -> Bool) {
+    private func wait(_ what: String, _ seconds: Double = 60, line: UInt = #line, _ ok: () -> Bool) {
         let end = Date() + seconds; var done = ok()
         while !done, Date() < end { usleep(2000); done = ok() }
         XCTAssertTrue(done, what, line: line)
@@ -65,7 +65,7 @@ final class CableTests: XCTestCase {
     func testClearing() { start(); for _ in 0..<50 { device.send([5]) }; device.clearQueue(); XCTAssertEqual(device.pending, 0) }
     func testMeasuresTheDelay() {
         start(); XCTAssertEqual(device.takeLatency().count, 0); device.send([1]); _ = nextFull(); XCTAssertEqual(device.takeLatency().count, 0, "only what asks for it")
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); device.send([1], since: now - 50_000_000); device.send([2], since: now); _ = nextFull(); _ = nextFull(); wait("counted") { device.pending == 0 }; usleep(20_000)
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); device.send([1], since: now - 50_000_000); device.send([2], since: now); _ = nextFull(); _ = nextFull(); _ = next()   // by the next one, those two were counted
         let l = device.takeLatency(); XCTAssertEqual(l.count, 2); XCTAssertGreaterThan(l.worst, 50); XCTAssertLessThan(l.average, l.worst); XCTAssertGreaterThan(l.average, 25); XCTAssertEqual(device.takeLatency().count, 0, "starts over")
     }
 
@@ -103,8 +103,8 @@ final class CableTests: XCTestCase {
         XCTAssertEqual(device.stats.gaps, 1); XCTAssertEqual(device.pending, 0, "what was waiting is out of date"); XCTAssertEqual(news, ["connected", "repaint"])
     }
     func testAShortDelayOnlyMakesItScheduleFurtherAhead() {
-        start(); _ = next(); fake_usb_skip(45); wait("noticed") { device.stats.late == 1 }; XCTAssertEqual(device.stats.gaps, 0); XCTAssertEqual(news, ["connected"])
-        for _ in 0..<12 { device.send([5]) }; usleep(60_000); XCTAssertLessThanOrEqual(device.pending, 9)
+        start(); for _ in 0..<5 { _ = next() }; XCTAssertLessThan(fake_usb_ahead(), 20); fake_usb_skip(45); wait("noticed") { device.stats.late == 1 }; XCTAssertEqual(device.stats.gaps, 0); XCTAssertEqual(news, ["connected"])
+        wait("further ahead") { fake_usb_ahead() >= 40 }
     }
     func testAWriteTooLateIsScheduledAgain() {
         start(); fake_usb_set(FakeUSBTooOld, 1); device.send([1, 2]); XCTAssertEqual(nextFull()?.ops, [1, 2]); XCTAssertEqual(device.stats.failed, 0)

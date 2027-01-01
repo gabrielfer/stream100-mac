@@ -11,13 +11,15 @@ import XCTest
     /// Says that it is the window in use, without taking that from the app the person is in: macOS ignores the first click on any other window.
     private final class InUse: NSWindow { override var isKeyWindow: Bool { true } }
 
-    init(_ view: some View, width: Double = 1120, height: Double = 1000) {
+    /// `toolbar` only for a view that has one: macOS 15 closes the app when a view with tabs gets one this way.
+    init(_ view: some View, width: Double = 1120, height: Double = 1000, toolbar: Bool = false) {
         _ = Menus.stayClosed
+        UserDefaults.standard.register(defaults: ["NSWindowResizeTime": 0.001, "NSAutomaticWindowAnimationsEnabled": false])   // a question slides down for seconds on a slow Mac
         NSApplication.shared.setActivationPolicy(.prohibited)
         // SwiftUI only describes its views when someone is listening, such as VoiceOver.
         for k in ["AXEnhancedUserInterface", "AXManualAccessibility"] { (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: k) }
         window = InUse(contentRect: NSRect(x: -9000, y: -9000, width: width, height: height), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: view); host.sceneBridgingOptions = [.toolbars]
+        let host = NSHostingView(rootView: view); if toolbar { host.sceneBridgingOptions = [.toolbars] }
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
     }
     func close() { window.attachedSheet.map(window.endSheet); window.close(); window.contentView = nil }
@@ -52,8 +54,17 @@ import XCTest
         // Text that can be selected comes inside another one, which macOS does not keep up to date.
         return all[i].role == "AXStaticText" && i + 1 < all.count && all[i + 1].depth > all[i].depth ? all[i + 1].value : all[i].value
     }
-    /// A moment for SwiftUI to draw what changed.
-    func settle() async { try? await Task.sleep(for: .milliseconds(40)) }
+    /// Waits for SwiftUI to draw what changed: until the main thread has nothing left to do, however slow the Mac is.
+    func settle() async {
+        try? await Task.sleep(for: .milliseconds(40))
+        for _ in 0..<2 {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let once = Once(done)
+                CFRunLoopAddObserver(CFRunLoopGetMain(), CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in once.go() }, .commonModes)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { once.go() }   // something that never stops moving
+            }
+        }
+    }
     /// Waits for the control to be there.
     private func find(_ name: String, _ roles: [String], _ line: UInt, _ file: StaticString) async -> NSObject? {
         for _ in 0..<50 { if let i = items.first(where: { $0.name == name && roles.contains($0.role) }) { return i.it }; await settle() }
@@ -64,7 +75,15 @@ import XCTest
     func press(_ name: String, line: UInt = #line, file: StaticString = #filePath) async {
         if let i = await find(name, ["AXButton", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXGroup", "AXCell"], line, file) { _ = i.perform(NSSelectorFromString("accessibilityPerformPress")); await settle() }
     }
-    func slide(_ name: String, to v: Double, line: UInt = #line, file: StaticString = #filePath) async { if let i = await find(name, ["AXSlider"], line, file) { i.setValue(v as NSNumber, forKey: "accessibilityValue"); await settle() } }
+    func slide(_ name: String, to v: Double, in range: ClosedRange<Double> = 0...1, line: UInt = #line, file: StaticString = #filePath) async {
+        guard let i = await find(name, ["AXSlider"], line, file) else { return }
+        // Until macOS 26 a slider is a control of its own, always from 0 to 1, which takes a value from outside without telling the app.
+        let all = window.contentView.map(sliders) ?? [], at = i.value(forKey: "accessibilityFrame") as? NSRect ?? .zero
+        if let s = all.first(where: { window.convertToScreen($0.convert($0.bounds, to: nil)).intersects(at) }) { s.doubleValue = (v - range.lowerBound) / (range.upperBound - range.lowerBound); s.sendAction(s.action, to: s.target) }
+        else { i.setValue(v as NSNumber, forKey: "accessibilityValue") }
+        await settle()
+    }
+    private func sliders(_ v: NSView) -> [NSSlider] { (v as? NSSlider).map { [$0] } ?? v.subviews.flatMap(sliders) }
     /// Replaces what is in the field, as typing does.
     func write(_ text: String, in name: String, line: UInt = #line, file: StaticString = #filePath) async {
         guard let i = await find(name, ["AXTextField", "AXSecureTextField"], line, file), let field = ((i as? NSCell)?.controlView ?? i) as? NSTextField else { return XCTFail("not a field: \(name)", file: file, line: line) }
@@ -78,6 +97,11 @@ import XCTest
         for _ in 0..<50 where Menus.opened == nil { await settle() }
         guard let m = Menus.opened else { XCTFail("“\(name)” did not open", file: file, line: line); return nil }
         m.delegate?.menuNeedsUpdate?(m); m.update(); return m
+    }
+    /// The titles in the menu, with "" for the lines between them. Until macOS 26 the first item is the button itself, without a title.
+    func offers(_ name: String, line: UInt = #line, file: StaticString = #filePath) async -> [String]? {
+        guard let all = await menu(name, line: line, file: file)?.items else { return nil }
+        return all.map(\.title).drop { $0.isEmpty }.map { $0 }
     }
     func choose(_ item: String, in name: String, line: UInt = #line, file: StaticString = #filePath) async {
         guard let m = await menu(name, line: line, file: file) else { return }
@@ -112,6 +136,13 @@ import XCTest
     enum Arrow: UInt16 { case left = 123, right, down, up }
     func arrow(_ a: Arrow) async { await key(a.rawValue, String(UnicodeScalar([NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSDownArrowFunctionKey, NSUpArrowFunctionKey][Int(a.rawValue) - 123])!), [.numericPad, .function]) }
     func click() async { NSApp.sendEvent(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!); await settle() }
+}
+
+/// Goes on only the first time. Used on the main thread only.
+private final class Once: @unchecked Sendable {
+    private var done: CheckedContinuation<Void, Never>?
+    init(_ c: CheckedContinuation<Void, Never>) { done = c }
+    func go() { done?.resume(); done = nil }
 }
 
 /// Menus are kept instead of shown: an open one would stop the test and cover the screen of whoever runs it.

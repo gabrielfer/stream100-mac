@@ -289,7 +289,7 @@ struct Inspector: View {
     @ViewBuilder private func appPicker(_ i: Int, _ chosen: [AppRef]) -> some View {
         ForEach(chosen, id: \.self) { a in
             HStack {
-                if let img = Controller.appIcon(a.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
+                if let img = c.desk.icon(app: a.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
                 Text(a.name); Spacer()
                 Button { c.editPage { $0.dials[i].target = .apps(chosen.filter { $0 != a }) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).accessibilityLabel("Remove \(a.name)")
             }

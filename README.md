@@ -24,7 +24,7 @@ An unofficial Mac app for the **Hercules Stream 100** audio controller. The offi
 - macOS 14.4 or later
 - Xcode 16 or later, to build it
 
-It has been used on one Apple Silicon Mac with macOS 27. GitHub also builds it and runs the tests on macOS 15 and 26, without the device. Intel Macs should work but have not been tested.
+It has been used on one Apple Silicon Mac with macOS 27. GitHub also builds it and runs the tests on Intel Macs with macOS 15 and 26, without the device. Nobody has used it with the device on an Intel Mac yet.
 
 ## Install
 

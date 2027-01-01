@@ -5,7 +5,6 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #define KEPT 4096
 typedef struct { IOUSBInterfaceInterface300 *calls; int number, opened; CFRunLoopSourceRef source; } side_t;   // an interface is a pointer to its calls, as in IOKit
@@ -14,7 +13,8 @@ typedef struct done { struct done *next; IOAsyncCallback1 back; void *ctx; IORet
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int faults[FakeUSBFaults];
-static uint64_t skipped;
+static uint64_t clockNow = 1000000;   // it only moves when the app looks at it, so a slow Mac is not a busy one
+static uint64_t ahead;
 static write_t writes[KEPT]; static uint32_t first, count;
 static done_t *finished;
 static struct { uint8_t data[64]; uint32_t length; IOReturn error; } inbox[256]; static uint32_t inFirst, inCount;
@@ -41,7 +41,8 @@ static IOReturn pipeKind(void *me, UInt8 p, UInt8 *dir, UInt8 *num, UInt8 *type,
 static IOReturn alternate(void *me, UInt8 setting) { return side(me)->number == 1 && setting == 1 && !faults[FakeUSBNoAlternate] ? kIOReturnSuccess : kIOReturnNoDevice; }
 static IOReturn frameNumber(void *me, UInt64 *frame, AbsoluteTime *at) {
     (void)me; (void)at;
-    pthread_mutex_lock(&lock); *frame = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 + skipped; pthread_mutex_unlock(&lock);
+    pthread_mutex_lock(&lock); *frame = clockNow += 4;   // the time between two looks
+    pthread_mutex_unlock(&lock);
     return faults[FakeUSBNoClock] ? kIOReturnNoDevice : kIOReturnSuccess;
 }
 static IOReturn writeIt(void *me, UInt8 p, void *data, UInt64 frame, UInt32 packets, IOUSBIsocFrame *frames, IOAsyncCallback1 back, void *ctx) {
@@ -50,6 +51,7 @@ static IOReturn writeIt(void *me, UInt8 p, void *data, UInt64 frame, UInt32 pack
     IOReturn r = faults[FakeUSBRefusal];
     if (faults[FakeUSBTooOld]) { faults[FakeUSBTooOld]--; r = kIOReturnIsoTooOld; }
     if (!r) {
+        ahead = frame - clockNow;
         uint32_t n = 0; for (UInt32 i = 0; i < packets; i++) { n += frames[i].frReqCount; frames[i].frActCount = frames[i].frReqCount; frames[i].frStatus = kIOReturnSuccess; }
         frames[packets - 1].frStatus = faults[FakeUSBBadPacket];
         if (count < KEPT) { write_t *w = &writes[(first + count++) % KEPT]; w->frame = frame; w->length = n; w->data = malloc(n); memcpy(w->data, data, n); }
@@ -103,7 +105,7 @@ struct IOUSBInterfaceStruct300 **fake_usb_open(int n) {
 }
 void fake_usb_reset(void) {
     pthread_mutex_lock(&lock);
-    memset(faults, 0, sizeof faults); skipped = 0; inFirst = inCount = 0; waiting.back = NULL;
+    memset(faults, 0, sizeof faults); inFirst = inCount = 0; waiting.back = NULL;
     while (count) { free(writes[first % KEPT].data); first++; count--; }
     first = 0;
     pthread_mutex_unlock(&lock);
@@ -117,7 +119,8 @@ static void arrive(const uint8_t *r, uint32_t n, IOReturn error) {
 }
 void fake_usb_report(const uint8_t *r, uint32_t n) { arrive(r, n, kIOReturnSuccess); }
 void fake_usb_break(int error) { arrive(NULL, 0, error); }
-void fake_usb_skip(uint32_t ms) { pthread_mutex_lock(&lock); skipped += ms; pthread_mutex_unlock(&lock); }
+void fake_usb_skip(uint32_t ms) { pthread_mutex_lock(&lock); clockNow += ms; pthread_mutex_unlock(&lock); }
+uint64_t fake_usb_ahead(void) { pthread_mutex_lock(&lock); uint64_t n = ahead; pthread_mutex_unlock(&lock); return n; }
 int fake_usb_opened(void) { pthread_mutex_lock(&lock); int n = sides[0].opened + sides[1].opened; pthread_mutex_unlock(&lock); return n; }
 uint32_t fake_usb_take(uint8_t *out, uint32_t room, uint64_t *frame) {
     pthread_mutex_lock(&lock);

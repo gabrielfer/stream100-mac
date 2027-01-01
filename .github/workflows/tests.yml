@@ -1,5 +1,9 @@
 name: Tests
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: &docs ["**.md", "docs/**"]   # nothing there to build or test
+  pull_request:
+    paths-ignore: *docs
 permissions:
   contents: read
 jobs:
@@ -7,9 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]   # the oldest and the newest Xcode we can check
+        # The oldest and the newest macOS we can check. Intel on purpose: GitHub sometimes has no Apple Silicon Mac free, and
+        # after 15 minutes of waiting it reports a failure without running anything. Apple Silicon is checked before publishing.
+        os: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: swift --version

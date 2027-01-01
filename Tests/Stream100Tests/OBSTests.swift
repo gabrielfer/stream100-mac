@@ -95,7 +95,7 @@ final class FakeOBS: @unchecked Sendable {
     }
     func testWithoutAPassword() async throws { try await connect(""); await eventually("connected") { obs.connected } }
     func testAnOBSThatLeavesThingsOut() async throws {
-        let s = try FakeOBS(password: "secret"); s.vague = true; server = s; obs.configure(enabled: true, host: "127.0.0.1", port: s.port); await eventually("connected") { obs.connected && obs.inputs.count == 2 }
+        let s = try FakeOBS(password: "secret"); s.vague = true; server = s; obs.configure(enabled: true, host: "127.0.0.1", port: s.port); await eventually("connected, and the last answer arrived") { obs.volumes["Desktop"]?.muted == true }
         XCTAssertEqual(obs.scenes, []); XCTAssertEqual(obs.scene, ""); XCTAssertFalse(obs.streaming || obs.recording); var changes = 0; obs.onChange = { changes += 1 }
         for e in ["CurrentProgramSceneChanged", "StreamStateChanged", "RecordStateChanged", "InputVolumeChanged", "InputMuteStateChanged", "SomethingNew"] { s.announce(e, [:]) }; s.babble()
         await eventually("read") { changes == 5 }; XCTAssertEqual(obs.volumes[""], AppVolume()); obs.toggleMute("Mic"); await eventually("still talking") { obs.volumes["Mic"]?.muted == true }; XCTAssertTrue(obs.connected)

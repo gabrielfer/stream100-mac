@@ -28,6 +28,8 @@ void fake_usb_report(const uint8_t *report, uint32_t length);
 void fake_usb_break(int error);
 // The Mac was too busy to send anything for this long.
 void fake_usb_skip(uint32_t milliseconds);
+// How long before its frame the last write came, in milliseconds.
+uint64_t fake_usb_ahead(void);
 // How many interfaces are open now.
 int fake_usb_opened(void);
 // The oldest write not taken yet, whole, and the frame it was meant for. Returns its length, or 0.
