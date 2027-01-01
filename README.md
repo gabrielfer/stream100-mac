@@ -83,7 +83,7 @@ The app has no analytics and no account. Sound is processed in memory and never 
 
 - `Sources/CStream100`: USB transport in C. Knobs and buttons arrive on an interrupt endpoint; the screen is fed by an isochronous endpoint, 50 frames per second, and goes dark if the frames stop.
 - `Sources/Stream100Kit`: the screen commands (icons, labels, bars, background, brightness).
-- `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps.
+- `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps. What decides is kept apart from what only passes orders to macOS (`CoreAudio.swift`, `SystemActions.swift`, `DiscordWindow.swift`, `SpotifyApp.swift`), so the tests can check every decision.
 - `Sources/s100test`: a small command-line test for the device (`swift run s100test`).
 - `make-icon.swift`: draws the app icon. The command to run it is in the file.
 
@@ -91,9 +91,11 @@ The app also uses two private macOS frameworks, for media keys and for checking 
 
 ## Tests
 
-`swift test` checks what does not need the device: what is sent to the screen, reading its knobs and buttons, saved settings, volume and mute rules, where a picked control goes, and OBS against a simulated server. It needs Xcode, changes no sound and touches no microphone. GitHub runs it on every push.
+`swift test` checks what each knob and button does, from the event to the bytes sent to the screen, on a Mac, a device, a Discord, a Spotify and an OBS that exist only in the tests. It needs Xcode, changes no sound, touches no microphone and never opens your settings.
 
-Sound, Discord, Spotify and the device itself are still tested by hand. [docs/status.md](docs/status.md) lists what is done and what is left.
+`./coverage.sh` runs the same tests and measures them. The goal is **90% of the regions** (each side of a decision) in the code that decides; new files count from the start. What only passes orders to macOS, the windows and the USB transport are left out, because only the real thing can answer for them, and the script lists them with the reason. `./coverage.sh --missing` shows what no test goes through. GitHub runs it on every push and fails below the goal.
+
+The real sound, Discord, Spotify and device are still tested by hand. [docs/status.md](docs/status.md) lists what is done and what is left.
 
 ## Credits
 

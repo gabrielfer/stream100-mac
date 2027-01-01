@@ -1,6 +1,6 @@
 # Status
 
-Updated on 2026-12-30. Version 0.2, in daily use on one Mac. The source is public.
+Updated on 2026-12-31. Version 0.2, in daily use on one Mac. The source is public.
 
 **Waiting for:** nothing. The work asked for so far is finished.
 
@@ -21,7 +21,9 @@ Updated on 2026-12-30. Version 0.2, in daily use on one Mac. The source is publi
 - Picking a control never replaces a knob or button that was not selected
 - Changing the sound output, including Bluetooth headsets turned off and on: the apps get their sound back in about half a second, and their volumes are kept
 - Sleep and wake: on 2026-12-26 the Mac slept with the app open, and the sound and the device came back by themselves
-- Tests: 60, about 17% of the lines. They cover the screen commands, the device reports, saved settings, volume and mute rules, when the screen turns off, where a picked control goes, and OBS. Twelve bugs added on purpose were all caught. GitHub runs them on every push, after the push, so a failure warns but does not block
+- Tests: 170. They go through about 95% of the code that decides (goal: 90%, measured by `./coverage.sh`) and half of the whole app. The rest is windows, USB and orders to macOS. All of the 56 bugs added on purpose were caught. GitHub runs them on every push, after the push, so a failure warns but does not block
+- Fixed on 2026-12-31, found by the tests: if Discord's button came back unmuted while the microphone was muted in its place, the app asked Discord again without end and closed
+- With the Mac locked, the search for Discord's button no longer goes around in circles, which only wasted energy
 - `build.sh` always prefers the Apple Development certificate, so a second certificate on the Mac does not reset the permissions
 
 ## Decisions
@@ -45,4 +47,5 @@ Updated on 2026-12-30. Version 0.2, in daily use on one Mac. The source is publi
 - Discord's process has no usable ID in `NSRunningApplication`; look for it by name.
 - SwiftUI never builds an empty `Commands`, so it can't be used to keep `openWindow`. The menu bar icon is always there, and keeps it.
 - New settings must be optional, or older settings files stop loading.
+- A test that fails once in a hundred runs is a wrong test. Run them many times at once, on a busy Mac, before publishing.
 - Older Swift versions give up on long expressions that the newest one accepts. Only GitHub shows that.

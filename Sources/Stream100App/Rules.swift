@@ -1,4 +1,5 @@
 import CoreAudio
+import CoreGraphics
 import Foundation
 
 // Decisions kept apart from the sound and the device, so `swift test` can check them on any Mac.
@@ -83,4 +84,21 @@ extension Settings {
     }
     /// The volume after turning the knob by `counts`.
     func turned(_ v: Double, by counts: Int) -> Double { max(0, min(1, v + Double(counts) * step / Settings.countsPerStep / 100)) }
+}
+
+extension SystemActions {
+    /// A real keyboard marks function, navigation and arrow keys. Without the mark, shortcuts of other apps ignore them.
+    static func implied(_ key: UInt16) -> CGEventFlags {
+        switch key {
+        case 123...126: [.maskSecondaryFn, .maskNumericPad]   // arrows
+        case 122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,   // F1 to F20
+             114, 115, 116, 117, 119, 121: .maskSecondaryFn   // help, home, page up, forward delete, end, page down
+        default: []
+        }
+    }
+    /// The address of a website button. Only web pages: any other kind could run something on the Mac.
+    static func web(_ link: String) -> URL? {
+        guard let u = URL(string: link.contains("://") ? link : "https://" + link), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return nil }
+        return u
+    }
 }

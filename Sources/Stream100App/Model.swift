@@ -234,8 +234,10 @@ struct Config: Codable, Hashable {
         let p = Profile(pages: [page])
         return Config(profiles: [p], active: p.id)
     }
-    /// `--config <folder>` uses another folder (for tests).
-    static let folder = argument("--config").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Stream100")
+    /// `--config <folder>` uses another folder. `swift test` always gets one of its own, so no test can ever touch the user's layout.
+    static let folder = argument("--config").map { URL(fileURLWithPath: $0) } ?? (NSClassFromString("XCTestCase") == nil
+        ? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Stream100")
+        : FileManager.default.temporaryDirectory.appendingPathComponent("stream100-tests-\(getpid())"))
     static let file = folder.appendingPathComponent("config.json")
     /// nil when the file cannot be used.
     static func decode(_ d: Data) -> Config? {

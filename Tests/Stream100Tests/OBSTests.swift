@@ -4,7 +4,7 @@ import XCTest
 @testable import Stream100App
 
 /// A stand-in for OBS on this Mac: speaks obs-websocket v5, with a password.
-private final class FakeOBS: @unchecked Sendable {
+final class FakeOBS: @unchecked Sendable {
     let password: String, queue = DispatchQueue(label: "fake.obs")
     private var listener: NWListener!, client: NWConnection?
     private var scene = "Main", streaming = false, recording = false
@@ -76,44 +76,50 @@ private final class FakeOBS: @unchecked Sendable {
     private lazy var obs: OBSClient = { let o = OBSClient(); o.password = { "secret" }; o.retryAfter = 0.2; return o }()   // never the Keychain
     private var server: FakeOBS?
 
-    private func wait(_ what: String, _ ok: () -> Bool) async {
-        for _ in 0..<500 where !ok() { try? await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertTrue(ok(), what)
-    }
     private func connect(_ password: String = "secret") async throws {
         let s = try FakeOBS(password: password); server = s
         obs.configure(enabled: true, host: "127.0.0.1", port: s.port)
     }
     func testConnectsAndReadsEverything() async throws {
-        try await connect(); await wait("sources with sound") { obs.connected && obs.inputs.count == 2 && obs.volumes["Desktop"]?.muted == true }
+        try await connect(); await eventually("sources with sound") { obs.connected && obs.inputs.count == 2 && obs.volumes["Desktop"]?.muted == true }
         XCTAssertEqual(obs.scenes, ["Main", "Break"], "same order as in OBS, which sends them upside down"); XCTAssertEqual(obs.scene, "Main")
         XCTAssertEqual(obs.inputs, ["Desktop", "Mic"], "the camera has no sound and stays out")
         XCTAssertEqual(obs.volumes["Desktop"]!.volume, 0.5, accuracy: 1e-6); XCTAssertNil(obs.problem)
     }
     func testWrongPassword() async throws {
-        try await connect("another one"); await wait("explains the problem") { obs.problem == "Incorrect OBS password" }
+        try await connect("another one"); await eventually("explains the problem") { obs.problem == "Incorrect OBS password" }
         XCTAssertFalse(obs.connected)
     }
     func testOBSClosed() async {
-        obs.configure(enabled: true, host: "127.0.0.1", port: 1); await wait("explains the problem") { obs.problem == "OBS not found" }
+        obs.configure(enabled: true, host: "127.0.0.1", port: 1); await eventually("explains the problem") { obs.problem == "OBS not found" }
         XCTAssertFalse(obs.connected)
     }
     func testComesBackWhenOBSReopens() async throws {
-        try await connect(); await wait("connected") { obs.connected }
-        let port = server!.port; server!.stop(); await wait("noticed it closed") { !obs.connected }
-        server = try FakeOBS(password: "secret", port: UInt16(port)); await wait("connected again") { obs.connected && obs.problem == nil }
+        try await connect(); await eventually("connected") { obs.connected }
+        let port = server!.port; server!.stop(); await eventually("noticed it closed") { !obs.connected }
+        server = try FakeOBS(password: "secret", port: UInt16(port)); await eventually("connected again") { obs.connected && obs.problem == nil }
     }
     func testActions() async throws {
-        try await connect(); await wait("connected") { obs.connected && obs.inputs.count == 2 }
-        obs.run(.scene("Break")); await wait("scene") { obs.scene == "Break" }
-        obs.run(.toggleStream); await wait("streaming") { obs.streaming }
-        obs.run(.toggleRecord); await wait("recording") { obs.recording }
-        obs.run(.toggleMute("Mic")); await wait("muted") { obs.volumes["Mic"]?.muted == true }
-        obs.run(.toggleVirtualCam); obs.run(.saveReplay); await wait("requests") { server!.requests.suffix(2) == ["ToggleVirtualCam", "SaveReplayBuffer"] }
+        try await connect(); await eventually("connected") { obs.connected && obs.inputs.count == 2 }
+        obs.run(.scene("Break")); await eventually("scene") { obs.scene == "Break" }
+        obs.run(.toggleStream); await eventually("streaming") { obs.streaming }
+        obs.run(.toggleRecord); await eventually("recording") { obs.recording }
+        obs.run(.toggleMute("Mic")); await eventually("muted") { obs.volumes["Mic"]?.muted == true }
+        obs.run(.toggleVirtualCam); obs.run(.saveReplay); await eventually("requests") { server!.requests.suffix(2) == ["ToggleVirtualCam", "SaveReplayBuffer"] }
     }
+    func testNoticesWhatChangesInOBS() async throws {
+        try await connect(); await eventually("connected") { obs.connected && obs.inputs.count == 2 }
+        server!.announce("SomethingNew", [:]); server!.announce("CurrentProgramSceneChanged", ["sceneName": "Break"]); await eventually("scene") { obs.scene == "Break" }
+        server!.announce("SceneListChanged", [:]); await eventually("asks for everything again") { obs.scene == "Main" }
+    }
+    func testTurningItOffClosesTheConnection() async throws {
+        try await connect(); await eventually("connected") { obs.connected }
+        obs.configure(enabled: false, host: "127.0.0.1", port: server!.port); XCTAssertFalse(obs.connected)
+    }
+    func testAnAddressThatIsNotOne() { obs.configure(enabled: true, host: "not an address", port: 1); XCTAssertEqual(obs.problem, "Invalid address") }
     func testVolumeUsesTheSameScaleBothWays() async throws {
-        try await connect(); await wait("connected") { obs.connected && obs.inputs.count == 2 }
-        obs.set("Mic", volume: 0.5); await wait("reached OBS") { server!.volume("Mic") == 0.125 }
-        server!.announce("InputVolumeChanged", ["inputName": "Mic", "inputVolumeMul": 0.027]); await wait("reached the knob") { abs(obs.volumes["Mic"]!.volume - 0.3) < 1e-6 }
+        try await connect(); await eventually("connected") { obs.connected && obs.inputs.count == 2 }
+        obs.set("Mic", volume: 0.5); await eventually("reached OBS") { server!.volume("Mic") == 0.125 }
+        server!.announce("InputVolumeChanged", ["inputName": "Mic", "inputVolumeMul": 0.027]); await eventually("reached the knob") { abs(obs.volumes["Mic"]!.volume - 0.3) < 1e-6 }
     }
 }

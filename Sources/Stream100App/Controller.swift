@@ -1,4 +1,3 @@
-import CoreAudio
 import AppKit
 import Combine
 import Stream100Kit
@@ -7,39 +6,78 @@ import SwiftUI
 /// Sound levels, kept apart from the Controller so the whole window is not redrawn 20×/s.
 @MainActor final class Meters: ObservableObject { @Published fileprivate(set) var levels = [Double](repeating: 0, count: 4); @Published fileprivate(set) var speaking = false }
 
+/// The device, or a stand-in for it in the tests.
+protocol Surface: AnyObject {
+    var onEvent: ((ControlEvent) -> Void)? { get set }
+    var onConnection: ((Bool) -> Void)? { get set }
+    var onRepaint: (() -> Void)? { get set }
+    var onSlot: (() -> Void)? { get set }
+    var pending: Int { get }
+    func start()
+    func stop()
+    func send(_ ops: [UInt8], since: UInt64)
+    func requestSlot()
+    func clearQueue()
+}
+extension Device: Surface {}
+extension Surface {
+    func send(_ ops: [UInt8]) { send(ops, since: 0) }
+    func send(_ messages: [[UInt8]]) { messages.forEach { send($0, since: 0) } }
+}
+
+/// What the Controller asks of the rest of the Mac.
+@MainActor protocol Desk: AnyObject {
+    func media(_ m: SystemActions.Media)
+    func press(_ h: Hotkey)
+    func askToType()
+    func open(path: String)
+    func open(link: String)
+    /// Whether the app's own window is on the screen.
+    var windowOpen: Bool { get }
+    /// Calls back with the app in front, now and at every change. Stream 100 itself does not count.
+    func followForeground(_ f: @escaping @MainActor (AppRef) -> Void)
+    func followLock(_ f: @escaping @MainActor (Bool) -> Void)
+}
+
 /// Connects everything: device, settings, audio, OBS and screen.
 @MainActor
 final class Controller: ObservableObject {
-    static let shared = Controller()
+    static let shared = { let c = Controller(); c.start(); return c }()
     @Published var config: Config { didSet { if config != oldValue { configChanged(from: oldValue) } } }
     @Published var pageIndex = 0 { didSet { if pageIndex != oldValue { soloDial = nil; peaks = .init(repeating: (0, 0), count: 4); holds = peaks; silent = false; syncAudio(); paintPage() } } }
     @Published private(set) var connected = false
     let meters = Meters()
     @Published private(set) var foreground: AppRef?
     @Published private(set) var soloDial: Int?
-    let audio: AudioEngine, obs = OBSClient(), discord = DiscordMute(), spotify = SpotifyControl()
+    let audio: AudioEngine, obs: OBSClient, discord: DiscordMute, spotify: SpotifyControl
+    private let desk: Desk, clock: () -> Date
+    private var time: Date { clock() }
     /// Saved at once: the mute outlives the app, so forgetting it would leave the user muted.
-    private let hold: MicHold
+    let hold: MicHold
     private var nextDiscordCheck = Date.distantPast
 
-    private let device = Device()
+    let device: Surface
     private var meter: Timer?, saveTask: DispatchWorkItem?, bag: Set<AnyCancellable> = []
-    private var lastInput = Date(), screen = Screen.on, locked = false, forcedOff = false
+    private(set) var screen = Screen.on
+    private var lastInput: Date, locked = false, forcedOff = false
     private var percentUntil = [Date?](repeating: nil, count: 4), turning = [Double](repeating: 0, count: 4)
-    private var simWork: [Double] = [], simQueue = 0, simHop = 0.0
+    var simWork: [Double] = [], simQueue = 0, simHop = 0.0   // measured by `simulate`
     private var savedVolumes: [String: AppVolume] = [:], savedMics: [String: Double] = [:], savedWired: [String] = [], lastSystem = -1.0
-    private var shownVolume = [String](repeating: "", count: 4), shownLabel = [String](repeating: "", count: 8), shownIcon = [String](repeating: "", count: 8), shownLED = [Int](repeating: -1, count: 4)
-    private var peaks = [(Double, Double)](repeating: (0, 0), count: 4), holds = [(Double, Double)](repeating: (0, 0), count: 4), silent = true
+    private(set) var shownLabel = [String](repeating: "", count: 8)
+    private var shownVolume = [String](repeating: "", count: 4), shownIcon = [String](repeating: "", count: 8), shownLED = [Int](repeating: -1, count: 4)
+    private(set) var peaks = [(Double, Double)](repeating: (0, 0), count: 4)
+    private var holds = [(Double, Double)](repeating: (0, 0), count: 4), silent = true
     private var pushRestore: Bool?
 
     var profileIndex: Int { config.profiles.firstIndex { $0.id == config.active } ?? 0 }
     var profile: Profile { config.profiles[profileIndex] }
     var page: Page { profile.pages[min(pageIndex, profile.pages.count - 1)] }
 
-    private init() {
-        let c = Config.load()
-        config = c
-        audio = AudioEngine(volumes: c.appVolumes, micStandards: c.micStandards ?? [:], wiredMics: c.wiredMics ?? [], avoidBluetoothMic: c.settings.avoidBluetoothMic)
+    init(config c: Config = .load(), mac: SoundHardware = CA, device: Surface = Device(), desk: Desk = RealDesk(), discord: DiscordMute = DiscordMute(),
+         spotify: SpotifyControl? = nil, obs: OBSClient? = nil, clock: @escaping () -> Date = Date.init) {
+        config = c; self.device = device; self.desk = desk; self.discord = discord; self.spotify = spotify ?? SpotifyControl(); self.obs = obs ?? OBSClient(); self.clock = clock
+        lastInput = clock(); nextSoundCheck = clock().addingTimeInterval(3)
+        audio = AudioEngine(volumes: c.appVolumes, micStandards: c.micStandards ?? [:], wiredMics: c.wiredMics ?? [], avoidBluetoothMic: c.settings.avoidBluetoothMic, mac: mac, clock: clock)
         hold = MicHold(audio)
         savedVolumes = c.appVolumes; savedMics = c.micStandards ?? [:]; savedWired = c.wiredMics ?? []
         audio.onChange = { [weak self] in
@@ -49,24 +87,27 @@ final class Controller: ObservableObject {
             self.refreshPanel()
         }
         if audio.micStandards != savedMics || audio.wiredMics != savedWired { scheduleSave() }
-        if let mic = c.heldMic.flatMap(CA.device(uid:)) { hold.resume(mic) }
+        if let mic = c.heldMic.flatMap(mac.device(uid:)) { hold.resume(mic) }
         hold.onChange = { [weak self] in self?.saveNow() }
-        obs.onChange = { [weak self] in self?.refreshPanel() }
-        spotify.onChange = { [weak self] in self?.objectWillChange.send(); self?.refreshPanel() }
-        spotify.refresh()
-        discord.onChange = { [weak self] in self?.objectWillChange.send(); if let self, self.hold.settle(visible: self.discord.visible, muted: self.discord.muted) { self.setDiscord(muted: true) }; self?.refreshPanel() }
-        for o in [audio.objectWillChange.eraseToAnyPublisher(), obs.objectWillChange.eraseToAnyPublisher()] {
+        self.obs.onChange = { [weak self] in self?.refreshPanel() }
+        self.spotify.onChange = { [weak self] in self?.objectWillChange.send(); self?.refreshPanel() }
+        self.spotify.refresh()
+        discord.onChange = { [weak self] in
+            guard let self else { return }
+            objectWillChange.send()
+            // Asking Discord is a change too: without `busy`, asking again would call this again, forever.
+            if !self.discord.busy, hold.settle(visible: self.discord.visible, muted: self.discord.muted) { setDiscord(muted: true) }
+            refreshPanel()
+        }
+        for o in [audio.objectWillChange.eraseToAnyPublisher(), self.obs.objectWillChange.eraseToAnyPublisher()] {
             // The window does not need to redraw at every knob count.
             o.throttle(for: .milliseconds(66), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         }
-        noteForeground(NSWorkspace.shared.frontmostApplication)
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated { self?.noteForeground(app) }
-        }
-        let dc = DistributedNotificationCenter.default()
-        for (n, v) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
-            dc.addObserver(forName: .init(n), object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.locked = v; if !v { self?.lastInput = Date() }; self?.updateScreen() } }
+        desk.followForeground { [weak self] in self?.foreground = $0; self?.syncAudio(); self?.refreshPanel() }
+        desk.followLock { [weak self] v in
+            guard let self else { return }
+            locked = v; if !v { lastInput = time }
+            updateScreen()
         }
         device.onConnection = { [weak self] on in DispatchQueue.main.async { self?.connected = on; if on { self?.paintAll() } } }
         device.onRepaint = { [weak self] in DispatchQueue.main.async { self?.paintAll() } }
@@ -76,86 +117,16 @@ final class Controller: ObservableObject {
             DispatchQueue.main.async { MainActor.assumeIsolated { if logging { print("  << physical device: \(e)") }; self?.handle(e, at: at) } }
         }
         device.onSlot = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.paintSlot() } } }
+    }
+    /// Apart from `init`, so the tests can decide when time passes.
+    func start() {
         device.start()
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         applySettings(); syncAudio()
         if let script = argument("--simulate") { simulate(script) }
     }
 
-    /// `--simulate "turn 1 5;press 2;button 4;wait 500;state x"`: injects events as if they came from the device.
-    private func simulate(_ script: String) {
-        setvbuf(stdout, nil, _IOLBF, 0)
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            for cmd in script.split(separator: ";") {
-                let w = cmd.split(separator: " ").map(String.init), n = (w.count > 1 ? Int(w[1]) ?? 1 : 1) - 1
-                switch w.first {
-                case "turn": handle(.turn(knob: n, steps: Int(w[2]) ?? 0))
-                case "press": handle(.knob(n, down: true)); handle(.knob(n, down: false))
-                case "button": handle(.button(n, down: true)); handle(.button(n, down: false))
-                case "hold": handle(.button(n, down: true))
-                case "release": handle(.button(n, down: false))
-                case "wait": try? await Task.sleep(for: .milliseconds(n + 1))
-                case "spin":   // counts at the device's pace, from another thread, as in real life
-                    let counts = w.dropFirst(2).compactMap(Int.init)
-                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                        Thread.detachNewThread {
-                            for k in counts {
-                                let at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-                                DispatchQueue.main.async { MainActor.assumeIsolated {
-                                    let t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); self.simHop = max(self.simHop, Double(t - at) / 1e6)
-                                    self.handle(.turn(knob: n, steps: k), at: at)
-                                    self.simWork.append(Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t) / 1e6); self.simQueue = max(self.simQueue, self.device.pending)
-                                } }
-                                usleep(16_000)
-                            }
-                            done.resume()
-                        }
-                    }
-                case "preview":   // draws the screen from the bytes sent to the device (positions taken from a photo)
-                    let img = Panel.draw(480, 272, profile.useBackgroundColor ? profile.backgroundColor.ns : .black) { c in
-                        func put(_ e: [UInt8], _ w: Int, _ x: Int, _ y: Int) {
-                            for (k, v) in Panel.decode(e, width: w).enumerated() where v >> 16 > 0 {
-                                let a = Double(v >> 16) / 15
-                                c.setFillColor(red: min(1, Double(v >> 11 & 31) / 31 / a), green: min(1, Double(v >> 5 & 63) / 63 / a), blue: min(1, Double(v & 31) / 31 / a), alpha: a)
-                                c.fill(CGRect(x: x + k % w, y: 271 - y - k / w, width: 1, height: 1))
-                            }
-                        }
-                        for i in 0..<4 {
-                            let s = state(i), m = s.muted
-                            put(Panel.icon(row: 0, slot: i, dialIcon(i, muted: m, talking: false)), 32, 44 + 120 * i, 13)
-                            put(Panel.label(row: 0, slot: i, m ? "Muted" : dialLabel(i), color: m ? .systemRed : .white), 110, 5 + 120 * i, 50)
-                            put(Panel.icon(row: 1, slot: i, buttonIcon(i, active: isActive(page.buttons[i].action))), 32, 44 + 120 * i, 219)
-                            c.setFillColor(RGB(0.13, 0.13, 0.13).ns.cgColor); c.fill(CGRect(x: 51 + 120 * i, y: 72, width: 18, height: 122))
-                            c.setFillColor(page.dials[i].color.ns.cgColor); c.fill(CGRect(x: 51 + 120 * i, y: 72, width: 18, height: 50))
-                            c.setFillColor(NSColor.white.cgColor); c.fill(CGRect(x: 72 + 120 * i, y: 72, width: 3, height: Int(122 * s.volume)))
-                        }
-                    }
-                    if let img, let d = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) { try? d.write(to: Config.folder.appendingPathComponent("preview.png")) }
-                case "latency":
-                    let l = device.takeLatency()
-                    print(String(format: "[%@] to the cable: average %.0f ms, worst %.0f ms over %d frames | longest queue %d | handling 1 count: average %.1f ms, worst %.1f ms | thread wait: worst %.0f ms",
-                                 w.dropFirst().joined(separator: " "), l.average, l.worst, Int(l.count), simQueue, simWork.reduce(0, +) / Double(max(simWork.count, 1)), simWork.max() ?? 0, simHop))
-                    simWork = []; simQueue = 0; simHop = 0
-                case "mic":   // microphone peak every 100 ms, for n×100 ms
-                    print("  " + audio.micInfo); print("microphone: \(audio.micName) | used by \(audio.micUsers.sorted()) | permission \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% muted \(audio.micMuted) | discord muted \(discord.muted.map { "\($0)" } ?? "?")")
-                    var line: [String] = []
-                    for _ in 0..<max(n + 1, 1) { micTop = 0; micShown = 0; try? await Task.sleep(for: .milliseconds(100)); line.append(String(format: "%.3f>%.0f%%%@", micTop, micShown * 100, meters.speaking ? "*" : "")) }
-                    print(String(format: "  noise %.4f  ", voice.noise) + line.joined(separator: " "))
-                case "routes": audio.routeInfo.forEach { print("    " + $0) }
-                case "hide": discord.pretendHidden = w.count > 1 && w[1] == "yes"
-                case "discord": print("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(hold.mic != nil) | icon \(isActive(.muteDiscord))")
-                case "state":
-                    let k = (0..<4).map { i in let s = state(i); return "\(dialLabel(i))=\(Int((s.volume * 100).rounded()))%\(s.muted ? " muted" : "") level \(Int(max(peaks[i].0, peaks[i].1) * 100))" }.joined(separator: " | ")
-                    let st = device.stats
-                    print("  text on screen: \(shownLabel)"); print("[\(w.dropFirst().joined(separator: " "))] page \(pageIndex + 1) | \(k) | active buttons \((0..<4).filter { isActive(page.buttons[$0].action) }.map { $0 + 1 }) | screen \(screen) usb \(connected) \(st)")
-                default: print("?", cmd)
-                }
-            }
-            print("done")
-        }
-    }
-    func shutdown() { saveNow(); audio.shutdown(); device.stop() }
+    func shutdown() { meter?.invalidate(); saveNow(); audio.shutdown(); device.stop() }
 
     // MARK: settings
     private func configChanged(from old: Config) {
@@ -172,12 +143,12 @@ final class Controller: ObservableObject {
         let t = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveTask = t; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: t)
     }
-    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.heldMic = hold.mic.flatMap(CA.uid); c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
+    private func saveNow() { saveTask?.cancel(); savedVolumes = audio.volumes; savedMics = audio.micStandards; savedWired = audio.wiredMics; var c = config; c.wiredMics = savedWired; c.heldMic = hold.mic.flatMap(audio.mac.uid); c.appVolumes = savedVolumes; c.micStandards = audio.micStandards; c.save() }
     private func applySettings(_ old: Settings? = nil) {
         let s = config.settings
         audio.avoidBluetoothMic = s.avoidBluetoothMic; audio.watchDiscordMic = s.warnDiscordMic
         obs.configure(enabled: s.obsEnabled, host: s.obsHost, port: s.obsPort)
-        if let old, old.brightness != s.brightness { lastInput = Date(); forcedOff = false; updateScreen() }   // light up so the change can be seen
+        if let old, old.brightness != s.brightness { lastInput = time; forcedOff = false; updateScreen() }   // light up so the change can be seen
         if old?.brightness != s.brightness || old?.dimLevel != s.dimLevel { sendBrightness() }
     }
     func reconnectOBS() { obs.configure(enabled: config.settings.obsEnabled, host: config.settings.obsHost, port: config.settings.obsPort, force: true) }
@@ -194,11 +165,6 @@ final class Controller: ObservableObject {
     func deleteProfile() { guard config.profiles.count > 1 else { return }; let id = config.active; pageIndex = 0; let next = config.profiles.first { $0.id != id }!.id; config.active = next; config.profiles.removeAll { $0.id == id } }
 
     // MARK: targets
-    private func noteForeground(_ app: NSRunningApplication?) {
-        guard let app, app.processIdentifier != getpid(), app.activationPolicy == .regular, let id = app.bundleIdentifier else { return }
-        foreground = AppRef(bundleID: id, name: app.localizedName ?? id)
-        syncAudio(); refreshPanel()
-    }
     func appIDs(_ t: DialTarget) -> [String] {
         switch t {
         case .apps(let a): return a.map(\.bundleID)
@@ -259,18 +225,18 @@ final class Controller: ObservableObject {
     }
 
     // MARK: physical controls
-    private func handle(_ e: ControlEvent, at: UInt64 = 0) {
+    func handle(_ e: ControlEvent, at: UInt64 = 0) {
         if eventAt == 0 { eventAt = at }
         // Releasing a button does not count as use; otherwise "Turn off the screen" would light up again right away.
         let press = switch e { case .turn: true; case .knob(_, let down), .button(_, let down): down }
-        if press { lastInput = Date(); if screen != .on || forcedOff { forcedOff = false; updateScreen() } }
+        if press { lastInput = time; if screen != .on || forcedOff { forcedOff = false; updateScreen() } }
         switch e {
         case .turn(let k, let n):
             let s = state(k); guard s.available else { return }
             // While turning, add to the requested value: the output may round the volume in steps.
             let base = (percentUntil[k] ?? .distantPast) > lastInput ? turning[k] : s.volume
             let v = config.settings.turned(base, by: n); turning[k] = v
-            percentUntil[k] = Date().addingTimeInterval(1.2)
+            percentUntil[k] = time.addingTimeInterval(1.2)
             setVolume(k, v)
         case .knob(let k, let down): if down { toggleMute(k) }
         case .button(let b, let down): run(page.buttons[b].action, down: down)
@@ -281,7 +247,7 @@ final class Controller: ObservableObject {
             guard let self else { return }
             if r == .confirmed || !want { return self.hold.release() }
             self.hold.take()   // could not check it in Discord: make sure of the silence
-            if !DiscordMute.allowed { SystemActions.askToType() }
+            if !discord.allowed { desk.askToType() }
         }
     }
     func run(_ a: ButtonAction, down: Bool = true) {
@@ -300,16 +266,16 @@ final class Controller: ObservableObject {
         case .muteSystem: audio.setSystem(muted: !audio.systemMuted)
         case .muteAll: let m = !(audio.systemMuted && audio.micMuted); audio.setSystem(muted: m); audio.setMic(muted: m)
         case .solo(let i): soloDial = soloDial == i || appIDs(page.dials[i].target).isEmpty ? nil : i; syncAudio(); refreshPanel()
-        case .playPause: SystemActions.media(.playPause)
-        case .nextTrack: SystemActions.media(.next)
-        case .previousTrack: SystemActions.media(.previous)
+        case .playPause: desk.media(.playPause)
+        case .nextTrack: desk.media(.next)
+        case .previousTrack: desk.media(.previous)
         case .nextPage: pageIndex = (pageIndex + 1) % profile.pages.count
         case .previousPage: pageIndex = (pageIndex + profile.pages.count - 1) % profile.pages.count
         case .goToPage(let id): if let i = profile.pages.firstIndex(where: { $0.id == id }) { pageIndex = i }
         case .switchProfile(let id): if let id { select(profile: id) }
-        case .hotkey(let h): SystemActions.press(h)
-        case .launch(let p): if !p.isEmpty { SystemActions.open(path: p) }
-        case .url(let u): if !u.isEmpty { SystemActions.open(link: u) }
+        case .hotkey(let h): desk.press(h)
+        case .launch(let p): if !p.isEmpty { desk.open(path: p) }
+        case .url(let u): if !u.isEmpty { desk.open(link: u) }
         case .screenOff: forcedOff = true; updateScreen()
         case .obs(let o): obs.run(o)
         case .spotify(let s): spotify.run(s)
@@ -335,7 +301,7 @@ final class Controller: ObservableObject {
 
     // MARK: screen
     private func updateScreen() {
-        let want = config.settings.screen(turnedOff: forcedOff, locked: locked, idle: Date().timeIntervalSince(lastInput))
+        let want = config.settings.screen(turnedOff: forcedOff, locked: locked, idle: time.timeIntervalSince(lastInput))
         if want != screen { screen = want; sendBrightness() }
     }
     private func sendBrightness() {
@@ -398,7 +364,7 @@ final class Controller: ObservableObject {
         }
         for i in 0..<4 {
             let d = page.dials[i], s = state(i)
-            let percent = percentUntil[i].map { $0 > Date() } ?? false
+            let percent = percentUntil[i].map { $0 > time } ?? false
             label(&quick, 0, i, d.target == .none ? "" : percent ? volumeText(i) : s.muted ? "Muted" : stray(i) ? "Not on Discord" : dialLabel(i), percent ? .white : s.muted ? .systemRed : stray(i) ? .systemOrange : .white)
             let talking = d.target == .microphone && meters.speaking
             icon(&quick, 0, i, "\(dialIconKey(i))|\(s.muted)|\(s.available)|\(talking)|\(stray(i))") { dialIcon(i, muted: s.muted, talking: talking) }
@@ -456,13 +422,13 @@ final class Controller: ObservableObject {
         return nil
     }
     static func appIcon(_ id: String) -> NSImage? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { NSWorkspace.shared.icon(forFile: $0.path) } }
-    private func dialIcon(_ i: Int, muted: Bool, talking: Bool) -> CGImage? {
+    func dialIcon(_ i: Int, muted: Bool, talking: Bool) -> CGImage? {
         let t = page.dials[i].target; if t == .none { return nil }
         if let img = dialImage(i) { return draw32(img, alpha: muted ? 0.35 : 1) }
         if stray(i), !muted { return symbol("exclamationmark.triangle.fill", .systemOrange) }
         return symbol(muted ? (t == .microphone ? "mic.slash.fill" : "speaker.slash.fill") : t.symbol, muted ? .systemRed : talking ? .systemGreen : .white)
     }
-    private func buttonIcon(_ i: Int, active: Bool) -> CGImage? {
+    func buttonIcon(_ i: Int, active: Bool) -> CGImage? {
         let a = page.buttons[i].action; if a == .none { return nil }
         if let img = buttonImage(i) { return draw32(img, alpha: 1) }
         return symbol(a.symbol, active ? .systemRed : .white)
@@ -483,22 +449,23 @@ final class Controller: ObservableObject {
     }
 
     // MARK: meters (20×/s)
-    private var nextSoundCheck = Date().addingTimeInterval(3)
-    private var nextMicCheck = Date.distantPast, speakingUntil = Date.distantPast, voice = VoiceMeter(), micTop: Float = 0, micShown = 0.0
-    private func tick() {
+    private var nextSoundCheck: Date, nextMicCheck = Date.distantPast, speakingUntil = Date.distantPast
+    private(set) var voice = VoiceMeter()
+    var micTop: Float = 0, micShown = 0.0
+    func tick() {
         updateScreen()
-        if Date() > nextSoundCheck { nextSoundCheck = Date().addingTimeInterval(1); audio.watch() }
-        if Date() > nextDiscordCheck, page.buttons.contains(where: { $0.action == .muteDiscord }) { nextDiscordCheck = Date().addingTimeInterval(1); hold.follow(); if DiscordMute.allowed { discord.refresh() } }
-        for i in 0..<4 where percentUntil[i].map({ $0 <= Date() }) ?? false { percentUntil[i] = nil; refreshPanel() }
+        if time > nextSoundCheck { nextSoundCheck = time.addingTimeInterval(1); audio.watch() }
+        if time > nextDiscordCheck, page.buttons.contains(where: { $0.action == .muteDiscord }) { nextDiscordCheck = time.addingTimeInterval(1); hold.follow(); if discord.allowed { discord.refresh() } }
+        for i in 0..<4 where percentUntil[i].map({ $0 <= time }) ?? false { percentUntil[i] = nil; refreshPanel() }
         guard config.settings.showMeters else { if !silent { silent = true; meters.levels = [0, 0, 0, 0]; peaks = .init(repeating: (0, 0), count: 4); holds = peaks; levelsDirty = true; device.requestSlot() }; return }
-        if Date() > nextMicCheck, config.settings.avoidBluetoothMic || page.dials.contains(where: { $0.target == .microphone }) { nextMicCheck = Date().addingTimeInterval(1); audio.checkMic() }
+        if time > nextMicCheck, config.settings.avoidBluetoothMic || page.dials.contains(where: { $0.target == .microphone }) { nextMicCheck = time.addingTimeInterval(1); audio.checkMic() }
         let p = audio.peaks()
         // A mute in Discord alone does not stop the bar: other programs (dictation, for example) are still listening.
         let heard = audio.micPeak(), silenced = audio.micMuted
         let mic = voice.level(heard, silenced: silenced)
         micTop = max(micTop, heard); micShown = max(micShown, mic)
-        if silenced { speakingUntil = .distantPast } else if mic > 0 { speakingUntil = Date().addingTimeInterval(0.5) }
-        let talking = speakingUntil > Date()
+        if silenced { speakingUntil = .distantPast } else if mic > 0 { speakingUntil = time.addingTimeInterval(0.5) }
+        let talking = speakingUntil > time
         if talking != meters.speaking { meters.speaking = talking; refreshPanel() }
         func db(_ x: Float) -> Double { x <= 0.0005 ? 0 : max(0, min(1, 1 + 20 * log10(Double(x)) / 54)) }
         var any = false, shown = [Double](repeating: 0, count: 4)
@@ -515,7 +482,7 @@ final class Controller: ObservableObject {
         }
         guard any || !silent else { return }
         silent = !any
-        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { if zip(shown, meters.levels).contains(where: { abs($0 - $1) > 0.01 }) || !any { meters.levels = shown } }
+        if desk.windowOpen { if zip(shown, meters.levels).contains(where: { abs($0 - $1) > 0.01 }) || !any { meters.levels = shown } }
         if connected, screen != .off { levelsDirty = true; device.requestSlot() }
     }
 }

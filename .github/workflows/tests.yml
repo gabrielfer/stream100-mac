@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: swift --version
-      - run: swift test
+      - run: ./coverage.sh   # the tests, and the goal for how much they check
       - run: ./build.sh
         env:
           SIGN_ID: "-"

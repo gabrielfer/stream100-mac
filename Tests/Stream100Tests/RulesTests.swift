@@ -121,6 +121,11 @@ final class ShortcutTests: XCTestCase {
         for arrow in 123...126 as ClosedRange<UInt16> { XCTAssertEqual(SystemActions.implied(arrow), [.maskSecondaryFn, .maskNumericPad]) }
         for letter in [0, 40, 36, 49, 53] as [UInt16] { XCTAssertEqual(SystemActions.implied(letter), []) }
     }
+    func testWebsitesOnly() {
+        for (link, want) in [("example.com", "https://example.com"), ("http://example.com/a", "http://example.com/a"), ("HTTPS://example.com", "HTTPS://example.com"), ("file:///Applications/Some.app", nil), ("ssh://example.com", nil)] as [(String, String?)] {
+            XCTAssertEqual(SystemActions.web(link)?.absoluteString, want, link)
+        }
+    }
     func testSpotifyLinks() {
         for (link, want) in [("https://open.spotify.com/playlist/37i9dQ?si=abc", "spotify:playlist:37i9dQ"), ("https://open.spotify.com/intl-pt/track/11dF", "spotify:track:11dF"),
                              (" spotify:album:1 ", "spotify:album:1"), ("https://example.com/playlist/1", nil), ("https://open.spotify.com/", nil), ("", nil)] as [(String, String?)] { XCTAssertEqual(SpotifyControl.uri(link), want, link) }

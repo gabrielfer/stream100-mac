@@ -27,6 +27,20 @@ final class ConfigTests: XCTestCase {
         var c = Config.initial(); c.profiles[0].pages = []
         XCTAssertNil(try Config.decode(JSONEncoder().encode(c)), "a profile without pages would crash the app")
     }
+    func testAnUnreadableFileIsKeptAside() throws {
+        try XCTSkipIf(!Config.folder.path.contains("stream100-tests"), "never in the user's folder")
+        try? FileManager.default.removeItem(at: Config.folder); defer { try? FileManager.default.removeItem(at: Config.folder) }
+        XCTAssertEqual(Config.load().profiles.count, 1, "no file yet"); try FileManager.default.createDirectory(at: Config.folder, withIntermediateDirectories: true)
+        try Data("broken".utf8).write(to: Config.file); XCTAssertEqual(Config.load().profiles.count, 1)
+        let copy = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: Config.folder, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("config-unreadable-") })
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "broken")
+        var c = Config.initial(); c.settings.brightness = 33; c.save(); XCTAssertEqual(Config.load(), c)
+    }
+    func testTheSoundLogStaysSmall() throws {
+        try? FileManager.default.createDirectory(at: Config.folder, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: Config.folder) }
+        let log = Config.folder.appendingPathComponent("sound.log"); try Data(repeating: 65, count: 120_000).write(to: log)
+        SoundLog.add("something failed"); let d = try Data(contentsOf: log); XCTAssertLessThan(d.count, 51_000); XCTAssertTrue(String(decoding: d, as: UTF8.self).hasSuffix("something failed\n"))
+    }
     func testNewInstallFitsAnyone() {
         let c = Config.initial()
         XCTAssertEqual(c.profiles.count, 1); XCTAssertEqual(c.active, c.profiles[0].id)
@@ -40,7 +54,8 @@ final class ConfigTests: XCTestCase {
         [.none, .muteDial(2), .muteMicrophone, .muteDiscord, .muteSystem, .muteAll, .pushToMute, .pushToTalk, .solo(1), .playPause, .nextTrack, .previousTrack, .nextPage, .previousPage,
          .goToPage(nil), .goToPage(UUID()), .switchProfile(UUID()), .hotkey(Hotkey(keyCode: 80, flags: 0x1E0000, label: "F19")), .launch("/x.app"), .url("https://example.com"), .screenOff,
          .obs(.scene("a")), .obs(.toggleMute("b")), .obs(.toggleStream), .obs(.toggleRecord), .obs(.toggleVirtualCam), .obs(.saveReplay),
-         .spotify(.playPause), .spotify(.next), .spotify(.previous), .spotify(.shuffle), .spotify(.repeating), .spotify(.play("x"))]
+         .spotify(.playPause), .spotify(.next), .spotify(.previous), .spotify(.shuffle), .spotify(.repeating), .spotify(.play("x")),
+         .hotkey(Hotkey()), .launch(""), .url(""), .obs(.scene("")), .obs(.toggleMute(""))]
     }
     func testEverythingSurvivesSaving() throws {
         var c = Config.initial()
@@ -55,5 +70,6 @@ final class ConfigTests: XCTestCase {
     }
     func testDraggedItemsArriveWhole() {
         for e in palette.flatMap(\.1) { XCTAssertEqual(PaletteItem(json: e.item.json), e.item, e.name) }
+        for text in ["", "some text", #"{"dial":{}}"#] { XCTAssertNil(PaletteItem(json: text), "text dragged from another app") }
     }
 }
