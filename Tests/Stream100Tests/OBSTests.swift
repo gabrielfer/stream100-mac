@@ -5,6 +5,7 @@ import XCTest
 
 /// A stand-in for OBS on this Mac: speaks obs-websocket v5, with a password.
 final class FakeOBS: @unchecked Sendable {
+    var vague = false   // answers without saying what was asked
     let password: String, queue = DispatchQueue(label: "fake.obs")
     private var listener: NWListener!, client: NWConnection?
     private var scene = "Main", streaming = false, recording = false
@@ -24,7 +25,7 @@ final class FakeOBS: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] c in
             guard let self else { return }
             client = c; c.start(queue: queue); read(c)
-            send(0, ["rpcVersion": 1, "authentication": ["challenge": challenge, "salt": salt]])
+            send(0, password.isEmpty ? ["rpcVersion": 1] : ["rpcVersion": 1, "authentication": ["challenge": challenge, "salt": salt]])
         }
         listener.start(queue: queue)
         guard ready.wait(timeout: .now() + 5) == .success else { throw XCTSkip("no local port available") }
@@ -32,6 +33,8 @@ final class FakeOBS: @unchecked Sendable {
     func stop() { queue.sync { client?.cancel(); listener.cancel() } }
     func announce(_ type: String, _ data: [String: Any]) { let d: [String: Any] = ["eventType": type, "eventData": data]; queue.sync { send(5, d) } }
 
+    /// Something that is not what obs-websocket says.
+    func babble() { queue.sync { send(9, [:]); send(5, [:]); send(7, [:]); client?.send(content: Data(#"{"op":5,"d":"?"}"#.utf8), contentContext: .init(identifier: "b", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)]), completion: .idempotent) } }
     private func hash(_ s: String) -> String { Data(SHA256.hash(data: Data(s.utf8))).base64EncodedString() }
     private func send(_ op: Int, _ d: [String: Any]) {
         client?.send(content: try! JSONSerialization.data(withJSONObject: ["op": op, "d": d]), contentContext: .init(identifier: "m", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)]), completion: .idempotent)
@@ -46,7 +49,7 @@ final class FakeOBS: @unchecked Sendable {
     private func answer(_ j: [String: Any], _ c: NWConnection) {
         let d = j["d"] as? [String: Any] ?? [:]
         if j["op"] as? Int == 1 {
-            if d["authentication"] as? String == hash(hash(password + salt) + challenge) { return send(2, ["negotiatedRpcVersion": 1]) }
+            if password.isEmpty || d["authentication"] as? String == hash(hash(password + salt) + challenge) { return send(2, ["negotiatedRpcVersion": 1]) }
             let m = NWProtocolWebSocket.Metadata(opcode: .close); m.closeCode = .privateCode(4009)   // OBS: authentication failed
             return c.send(content: nil, contentContext: .init(identifier: "c", metadata: [m]), completion: .idempotent)
         }
@@ -67,7 +70,7 @@ final class FakeOBS: @unchecked Sendable {
         case "ToggleRecord": recording.toggle(); send(5, ["eventType": "RecordStateChanged", "eventData": ["outputActive": recording]])
         default: break
         }
-        send(7, ["requestType": type, "requestId": d["requestId"] ?? "", "requestStatus": ["result": true, "code": 100], "responseData": r])
+        send(7, ["requestType": type, "requestId": d["requestId"] ?? "", "requestStatus": ["result": true, "code": 100], "responseData": vague && n.isEmpty && type != "GetInputList" ? [:] : r])
     }
     func volume(_ n: String) -> Double? { queue.sync { volumes[n] } }
 }
@@ -89,6 +92,13 @@ final class FakeOBS: @unchecked Sendable {
     func testWrongPassword() async throws {
         try await connect("another one"); await eventually("explains the problem") { obs.problem == "Incorrect OBS password" }
         XCTAssertFalse(obs.connected)
+    }
+    func testWithoutAPassword() async throws { try await connect(""); await eventually("connected") { obs.connected } }
+    func testAnOBSThatLeavesThingsOut() async throws {
+        let s = try FakeOBS(password: "secret"); s.vague = true; server = s; obs.configure(enabled: true, host: "127.0.0.1", port: s.port); await eventually("connected") { obs.connected && obs.inputs.count == 2 }
+        XCTAssertEqual(obs.scenes, []); XCTAssertEqual(obs.scene, ""); XCTAssertFalse(obs.streaming || obs.recording); var changes = 0; obs.onChange = { changes += 1 }
+        for e in ["CurrentProgramSceneChanged", "StreamStateChanged", "RecordStateChanged", "InputVolumeChanged", "InputMuteStateChanged", "SomethingNew"] { s.announce(e, [:]) }; s.babble()
+        await eventually("read") { changes == 5 }; XCTAssertEqual(obs.volumes[""], AppVolume()); obs.toggleMute("Mic"); await eventually("still talking") { obs.volumes["Mic"]?.muted == true }; XCTAssertTrue(obs.connected)
     }
     func testOBSClosed() async {
         obs.configure(enabled: true, host: "127.0.0.1", port: 1); await eventually("explains the problem") { obs.problem == "OBS not found" }

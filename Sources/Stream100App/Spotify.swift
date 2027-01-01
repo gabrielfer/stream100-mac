@@ -26,6 +26,9 @@ final class SpotifyControl: ObservableObject {
     private let queue = DispatchQueue(label: "stream100.spotify", qos: .userInitiated)   // an event can take a while
 
     private let app: SpotifyApp, events: SpotifyEvents
+    var running: Bool { app.running }
+    /// Whether the user already let Stream 100 control Spotify. It does not ask.
+    var allowed: Bool { app.permission(ask: false) == noErr }
 
     init(_ app: SpotifyApp = RealSpotify()) {
         self.app = app; events = SpotifyEvents(app: app)
@@ -66,7 +69,7 @@ final class SpotifyControl: ObservableObject {
                 case .play(let link): if let u = Self.uri(link) { events.send("spfy", "PCtx", ["----": NSAppleEventDescriptor(string: u)]) }
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.denied = allowed == OSStatus(errAEEventNotPermitted) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.denied = allowed == OSStatus(errAEEventNotPermitted); self?.onChange?() } }
             // Spotify answers before it applies the change, so its state is only right a moment later.
             for t in [0.25, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { self?.refresh() } } }
         }

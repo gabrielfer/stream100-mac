@@ -36,7 +36,28 @@ import XCTest
         XCTAssertFalse(e.systemAdjustable); e.setSystem(volume: 0.2); XCTAssertEqual(e.systemVolume, 1)
     }
 
+    func testAMacWithoutSound() {
+        mac.answers = false; let e = engine(); control(e, ["music"], meter: true, mic: true); e.setSystem(volume: 0.3); e.setSystem(muted: true); e.setMic(volume: 0.3); e.watch(); e.checkMic(); e.useCurrentMicAsFull()
+        XCTAssertFalse(e.systemAdjustable); XCTAssertEqual(e.systemVolume, 1); XCTAssertEqual(e.micName, ""); XCTAssertEqual(e.micInfo, "macOS level -1.000, 100% = 1.000"); XCTAssertTrue(mac.routes.isEmpty); XCTAssertTrue(e.routeInfo.isEmpty); XCTAssertEqual(e.apps, [])
+        mac.answers = true; mac.launch("music", "Music"); mac.use(output: Mac.speakers); e.watch(); XCTAssertTrue(e.systemAdjustable, "and then something is plugged in")
+    }
+    func testProgramsThatSayLittle() {
+        let nameless = mac.launch("?"), lost = mac.launch("alone"), pid = mac.running[lost]!.pid; mac.programs[mac.running[nameless]!.pid] = nil; mac.owners[pid] = 0; mac.programs[pid] = Program(id: "alone", name: nil, regular: true); mac.launch("gone"); mac.running[AudioObjectID(102)]!.pid = -1
+        let e = engine(); e.watch(); XCTAssertEqual(e.apps.map(\.id), ["alone"], "without an id there is nothing to remember"); XCTAssertEqual(e.apps.map(\.name), ["alone"])
+    }
+    func testNoticesThatComeTooLate() async {   // the engine is gone, and macOS still had something to say
+        var e: AudioEngine? = AudioEngine(volumes: [:], micStandards: [:], wiredMics: [], avoidBluetoothMic: false, mac: mac, clock: { [clock] in clock.now }); e!.watch(); let late = mac.notices.values.map(\.3); let gone = { [weak e] in e == nil }; e = nil
+        late.forEach { $0() }; await eventually("nobody keeps it") { gone() }
+    }
+    func testWhatHasNoRoute() {
+        mac.launch("music", "Music"); mac.launch("other"); mac.refusesRoutes = true; let e = engine(["music": AppVolume(volume: 0.5)]); control(e, ["music"]); XCTAssertEqual(e.routeInfo.count, 1); XCTAssertTrue(e.routeInfo[0].hasSuffix("route NONE"))
+        mac.refusesRoutes = false; e.set("music", AppVolume(volume: 0.25)); XCTAssertTrue(e.routeInfo[0].contains("mix true running true gain 0.0625"))
+    }
+
     // MARK: the microphone
+    func testTheMacRefusesToLeaveTheHeadsetMicrophone() {
+        mac.refusesMicrophone = true; let e = engine(avoid: true); mac.use(input: Mac.wireless); e.checkMic(); XCTAssertEqual(mac.input, Mac.wireless); XCTAssertEqual(e.micName, "Headset mic", "shows what is really in use")
+    }
     func testFullVolumeIsThePointWithoutAmplification() async {
         mac.gear[Mac.desk]!.range = AudioValueRange(mMinimum: -12, mMaximum: 12); mac.gear[Mac.desk]!.zero = 0.5; mac.gear[Mac.desk]!.volume = 0.25
         let e = engine(); XCTAssertEqual(e.micVolume, 0.5); XCTAssertTrue(e.micStandards.isEmpty)

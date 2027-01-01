@@ -17,6 +17,7 @@
 #define PID 0xe053
 #define PKT 952
 #define MAX_MESSAGE 0x2c9f
+#define SLOT_FRAMES 20     // one message every 20 ms; the longest one takes 13 of them
 #define LEAD_FRAMES 8      // minimum slack before the next USB frame (1 frame = 1 ms)
 #define HORIZON_MIN 20     // how much to keep scheduled ahead: less = faster screen
 #define HORIZON_MAX 64     // used for a while when the Mac is overloaded and the thread falls behind
@@ -32,13 +33,13 @@ typedef struct { s100_t *owner; uint32_t packets, epoch; IOUSBIsocFrame *frames;
 struct s100 {
     pthread_t thread;
     pthread_mutex_t lock;
-    s100_input_cb input; s100_state_cb state; void *ctx;
+    s100_open_cb open; s100_input_cb input; s100_state_cb state; void *ctx;
     CFRunLoopRef loop; CFRunLoopTimerRef timer;
     IONotificationPortRef port; io_iterator_t arrived, removed;
     Intf ctl, lcd; CFRunLoopSourceRef ctlSrc, lcdSrc;
     UInt8 ctlPipe, lcdPipe, report[64], last[64];
     bool haveLast, connected, stopping;
-    UInt64 nextFrame; uint32_t slot, horizon, calm, epoch, badRow, retryTicks; atomic_bool want; uint16_t seq;
+    UInt64 nextFrame; uint32_t horizon, calm, epoch, badRow, retryTicks; atomic_bool want; uint16_t seq;
     msg_t *head, *tail; uint32_t pending;
     s100_stats_t stats; uint32_t latCount; double latSum, latWorst;
 };
@@ -125,7 +126,7 @@ static void armInput(s100_t *d) {
 
 static bool openDevice(s100_t *d) {
     if (d->connected) return true;
-    d->ctl = openInterface(0); d->lcd = openInterface(1);
+    d->ctl = d->open(0); d->lcd = d->open(1);
     if (!d->ctl || !d->lcd || (*d->lcd)->SetAlternateInterface(d->lcd, 1)) goto fail;
     d->ctlPipe = findPipe(d->ctl, kUSBIn, kUSBInterrupt);
     d->lcdPipe = findPipe(d->lcd, kUSBOut, kUSBIsoc);
@@ -176,8 +177,7 @@ static bool submit(s100_t *d, const uint8_t *ops, uint32_t n) {
         return false;
     }
     d->seq++; d->stats.sent++;
-    uint32_t step = packets + 2 > d->slot ? packets + 2 : d->slot;
-    d->nextFrame += step;
+    d->nextFrame += SLOT_FRAMES;
     return true;
 }
 static void onTimer(CFRunLoopTimerRef t, void *ctx) {
@@ -208,8 +208,8 @@ static void onTimer(CFRunLoopTimerRef t, void *ctx) {
         pthread_mutex_unlock(&d->lock);
         bool ok = m ? submit(d, m->data, m->length) : submit(d, NULL, 0);
         if (m && ok && m->queued) {
-            uint32_t len = 8 + m->length + 1, packets = 1 + (len + PKT - 1) / PKT, step = packets + 2 > d->slot ? packets + 2 : d->slot;
-            double ms = (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - m->queued) / 1e6 + (double)(d->nextFrame - step + packets) - (double)now;
+            uint32_t len = 8 + m->length + 1, packets = 1 + (len + PKT - 1) / PKT;
+            double ms = (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - m->queued) / 1e6 + (double)(d->nextFrame - SLOT_FRAMES + packets) - (double)now;
             pthread_mutex_lock(&d->lock);
             d->latCount++; d->latSum += ms; if (ms > d->latWorst) d->latWorst = ms;
             pthread_mutex_unlock(&d->lock);
@@ -252,9 +252,9 @@ static void *run(void *arg) {
     return NULL;
 }
 
-s100_t *s100_start(s100_input_cb input, s100_state_cb state, void *ctx) {
+s100_t *s100_start(s100_open_cb open, s100_input_cb input, s100_state_cb state, void *ctx) {
     s100_t *d = calloc(1, sizeof *d);
-    d->input = input; d->state = state; d->ctx = ctx; d->slot = 20; d->horizon = HORIZON_MIN;
+    d->open = open ? open : openInterface; d->input = input; d->state = state; d->ctx = ctx; d->horizon = HORIZON_MIN;
     pthread_mutex_init(&d->lock, NULL);
     if (pthread_create(&d->thread, NULL, run, d)) { free(d); return NULL; }
     return d;
@@ -279,6 +279,5 @@ s100_latency_t s100_take_latency(s100_t *d) {
     return l;
 }
 void s100_clear(s100_t *d) { pthread_mutex_lock(&d->lock); dropQueue(d); pthread_mutex_unlock(&d->lock); }
-void s100_set_slot_ms(s100_t *d, uint32_t ms) { d->slot = ms < 3 ? 3 : ms; }
 s100_stats_t s100_stats(s100_t *d) { return d->stats; }
 void s100_stop(s100_t *d) { d->stopping = true; pthread_join(d->thread, NULL); pthread_mutex_destroy(&d->lock); free(d); }

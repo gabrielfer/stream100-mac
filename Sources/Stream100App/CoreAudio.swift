@@ -65,91 +65,14 @@ enum AudioPermission {
     }
 }
 
-// MARK: Audio route
-/// Captures a group of processes. With `mix`, the original sound is silenced and played back with the gain applied;
-/// without `mix`, it only measures the level and changes nothing.
-final class Route: SoundRoute {
-    let objects: [AudioObjectID], mix: Bool
-    // 0 target gain, 1 current gain, 2 left peak, 3 right peak (read and written by the audio thread)
-    private let shared = UnsafeMutablePointer<Float>.allocate(capacity: 4)
-    private var tap = AudioObjectID(0), aggregate = AudioObjectID(0), proc: AudioDeviceIOProcID?
-    private(set) var running = false, startError: OSStatus = 0
-    /// Made for an output that changed: it only keeps the app silent until the new route takes over.
-    var stale = false
-    // Blocks of sound delivered: if this stops growing while the app plays, the route is stuck.
-    private let blocks = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
-    private var lastBlocks: UInt64 = 0, movedAt = Date()
-
-    init?(objects: [AudioObjectID], global: Bool = false, mix: Bool, outputUID: String, gain: Float) {
-        self.objects = objects; self.mix = mix
-        shared.initialize(repeating: 0, count: 4); shared[0] = gain; shared[1] = gain; blocks.initialize(to: 0)
-        let d = global ? CATapDescription(stereoGlobalTapButExcludeProcesses: []) : CATapDescription(stereoMixdownOfProcesses: objects)
-        d.uuid = UUID(); d.isPrivate = true; d.name = "Stream100"
-        d.muteBehavior = mix ? .muted : .unmuted
-        guard AudioHardwareCreateProcessTap(d, &tap) == noErr else { return nil }
-        let desc: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Stream100", kAudioAggregateDeviceUIDKey: "stream100." + UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID, kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: d.uuid.uuidString]],
-        ]
-        guard AudioHardwareCreateAggregateDevice(desc as CFDictionary, &aggregate) == noErr else { return nil }
-        let st = shared, mixing = mix, count = blocks
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, aggregate, nil) { _, input, _, output, _ in
-            if Mixer.render(st, mixing, input, output) { count.pointee &+= 1 }
-        }
-        guard status == noErr, proc != nil else { return nil }
-    }
-    deinit {
-        stop()
-        if let proc { AudioDeviceDestroyIOProcID(aggregate, proc) }
-        if aggregate != 0 { AudioHardwareDestroyAggregateDevice(aggregate) }
-        if tap != 0 { AudioHardwareDestroyProcessTap(tap) }
-        shared.deallocate(); blocks.deallocate()
-    }
-    func start() {
-        guard !running, let proc else { return }
-        startError = AudioDeviceStart(aggregate, proc)
-        if startError == noErr { running = true; lastBlocks = blocks.pointee; movedAt = Date() }
-    }
-    /// Seconds since the last block of sound (call it from time to time).
-    func stalledFor() -> TimeInterval {
-        let n = blocks.pointee
-        if n != lastBlocks { lastBlocks = n; movedAt = Date() }
-        return Date().timeIntervalSince(movedAt)
-    }
-    func breakForTest() { if let proc { AudioDeviceStop(aggregate, proc) } }   // stops without notice, as in a macOS failure
-    func stop() { if running, let proc { AudioDeviceStop(aggregate, proc); running = false; shared[2] = 0; shared[3] = 0 } }
-    var gain: Float { get { shared[0] } set { shared[0] = newValue } }
-    /// Peaks since the last reading.
-    func takePeaks() -> (Float, Float) { let p = (shared[2], shared[3]); shared[2] = 0; shared[3] = 0; return p }
-}
-
-/// Measures the level of a microphone. The sound is not stored or passed on.
-final class MicMeter: MicLevel {
-    let device: AudioObjectID
-    private static let queue = DispatchQueue(label: "stream100.mic", qos: .userInitiated)  // turning on a headset can take a while
-    private let peak = UnsafeMutablePointer<Float>.allocate(capacity: 1)
-    private var proc: AudioDeviceIOProcID?
-
-    init?(device: AudioObjectID) {
-        self.device = device; peak.initialize(to: 0)
-        let p = peak
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, input, _, _, _ in
-            var top: Float = 0
-            for b in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
-                guard let s = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                for i in 0..<Int(b.mDataByteSize) / 4 { top = max(top, abs(s[i])) }
-            }
-            p[0] = max(p[0], top)
-        }
-        guard status == noErr, let proc else { return nil }
-        Self.queue.async { AudioDeviceStart(device, proc) }
-    }
-    func takePeak() -> Float { let v = peak[0]; peak[0] = 0; return v }
-    deinit {
-        let d = device, p = peak, proc = proc
-        Self.queue.async { if let proc { AudioDeviceStop(d, proc); AudioDeviceDestroyIOProcID(d, proc) }; p.deallocate() }
-    }
+/// The orders to Core Audio behind a `Route` and a `MicMeter`, one by one.
+final class RealAudioOrders: AudioOrders {
+    func tap(_ d: CATapDescription) -> AudioObjectID? { var id = AudioObjectID(0); return AudioHardwareCreateProcessTap(d, &id) == noErr ? id : nil }
+    func aggregate(_ d: [String: Any]) -> AudioObjectID? { var id = AudioObjectID(0); return AudioHardwareCreateAggregateDevice(d as CFDictionary, &id) == noErr ? id : nil }
+    func work(on device: AudioObjectID, _ f: @escaping AudioDeviceIOBlock) -> AudioDeviceIOProcID? { var p: AudioDeviceIOProcID?; return AudioDeviceCreateIOProcIDWithBlock(&p, device, nil, f) == noErr ? p : nil }
+    func start(_ device: AudioObjectID, _ p: AudioDeviceIOProcID) -> OSStatus { AudioDeviceStart(device, p) }
+    func stop(_ device: AudioObjectID, _ p: AudioDeviceIOProcID) { AudioDeviceStop(device, p) }
+    func remove(_ p: AudioDeviceIOProcID, from device: AudioObjectID) { AudioDeviceDestroyIOProcID(device, p) }
+    func remove(aggregate: AudioObjectID) { AudioHardwareDestroyAggregateDevice(aggregate) }
+    func remove(tap: AudioObjectID) { AudioHardwareDestroyProcessTap(tap) }
 }

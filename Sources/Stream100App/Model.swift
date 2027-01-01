@@ -15,6 +15,13 @@ struct RGB: Codable, Hashable {
 }
 
 struct AppRef: Codable, Hashable { var bundleID: String; var name: String }
+extension AppRef {
+    /// The app at this place on the disk.
+    init?(at u: URL) {
+        guard let id = Bundle(url: u)?.bundleIdentifier else { return nil }
+        self.init(bundleID: id, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: ""))
+    }
+}
 
 enum DialTarget: Codable, Hashable {
     case none, system, microphone, foreground, others
@@ -207,9 +214,8 @@ struct Settings: Codable, Hashable {
     var obsHost = "127.0.0.1"
     var obsPort = 4455
 }
-func argument(_ name: String) -> String? {
-    let a = CommandLine.arguments
-    return a.firstIndex(of: name).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
+func argument(_ name: String, in a: [String] = CommandLine.arguments) -> String? {
+    a.firstIndex(of: name).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
 }
 struct AppVolume: Codable, Hashable { var volume = 1.0; var muted = false }
 

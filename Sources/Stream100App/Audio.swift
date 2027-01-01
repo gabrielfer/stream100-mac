@@ -54,6 +54,15 @@ protocol MicLevel: AnyObject {
 
 /// What happens to each block of sound. It runs on the audio thread, so it allocates nothing.
 enum Mixer {
+    /// The loudest sample, in any channel.
+    static func peak(_ input: UnsafePointer<AudioBufferList>) -> Float {
+        var top: Float = 0
+        for b in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
+            guard let s = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            for i in 0..<Int(b.mDataByteSize) / 4 { top = max(top, abs(s[i])) }
+        }
+        return top
+    }
     /// `st`: 0 target gain, 1 current gain, 2 left peak, 3 right peak. Returns false when no sound came.
     static func render(_ st: UnsafeMutablePointer<Float>, _ mix: Bool, _ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>) -> Bool {
         let out = UnsafeMutableAudioBufferListPointer(output)
@@ -142,7 +151,7 @@ final class AudioEngine: ObservableObject, Microphones {
     private(set) var wiredMics: [String]
     /// Never leaves a Bluetooth microphone as the main one: opening it puts the headset in call mode and makes all sound worse.
     var avoidBluetoothMic = false { didSet { if avoidBluetoothMic != oldValue { refusals = []; checkMic() } } }
-    private var refusals: [Date] = []
+    private var refusals: [Date] = [], refused = false
     init(volumes: [String: AppVolume], micStandards: [String: Double], wiredMics: [String] = [], avoidBluetoothMic: Bool = false, mac: SoundHardware = CA, clock: @escaping () -> Date = Date.init) {
         self.mac = mac; self.clock = clock; permission = mac.canRecordApps; micAccess = mac.micAccess
         self.volumes = volumes; self.micStandards = micStandards; self.wiredMics = wiredMics; self.avoidBluetoothMic = avoidBluetoothMic
@@ -176,10 +185,10 @@ final class AudioEngine: ObservableObject, Microphones {
     private func refuse(_ device: AudioObjectID) -> Bool {
         guard avoidBluetoothMic, isBluetooth(device) else { return false }
         let now = time; refusals.removeAll { now.timeIntervalSince($0) > 30 }
-        if let last = refusals.last, now.timeIntervalSince(last) < 0.5 { return true }   // the switch takes a moment
+        if let last = refusals.last, now.timeIntervalSince(last) < 0.5 { return refused }   // the switch takes a moment
         guard refusals.count < 8, let other = wiredMic() else { return false }   // another program keeps insisting: do not fight forever
         refusals.append(now)
-        let ok = mac.set(mac.system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, other)
+        let ok = mac.set(mac.system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, other); refused = ok
         SoundLog.add("\(mac.string(device, kAudioObjectPropertyName) ?? "Bluetooth") microphone became the main one, " + (ok ? "back to" : "could not go back to") + " \(mac.string(other, kAudioObjectPropertyName) ?? "?")")
         return ok
     }

@@ -84,6 +84,7 @@ The app has no analytics and no account. Sound is processed in memory and never 
 - `Sources/CStream100`: USB transport in C. Knobs and buttons arrive on an interrupt endpoint; the screen is fed by an isochronous endpoint, 50 frames per second, and goes dark if the frames stop.
 - `Sources/Stream100Kit`: the screen commands (icons, labels, bars, background, brightness).
 - `Sources/Stream100App`: the app itself. The volume of each app uses Core Audio process taps. What decides is kept apart from what only passes orders to macOS (`CoreAudio.swift`, `SystemActions.swift`, `DiscordWindow.swift`, `SpotifyApp.swift`), so the tests can check every decision.
+- `Tests`: the tests, with a stand-in for everything outside the app: the USB device (`Tests/FakeUSB`), the Mac's sound, Discord, Spotify and OBS.
 - `Sources/s100test`: a small command-line test for the device (`swift run s100test`).
 - `make-icon.swift`: draws the app icon. The command to run it is in the file.
 
@@ -91,9 +92,9 @@ The app also uses two private macOS frameworks, for media keys and for checking 
 
 ## Tests
 
-`swift test` checks what each knob and button does, from the event to the bytes sent to the screen, on a Mac, a device, a Discord, a Spotify and an OBS that exist only in the tests. It needs Xcode, changes no sound, touches no microphone and never opens your settings.
+`swift test` checks the whole app, on a Mac, a device, a Discord, a Spotify and an OBS that exist only in the tests: what each knob and button does, down to the bytes that leave through USB, and every window. A small robot opens the windows out of sight and uses them as a person would, by the names a screen reader gets. It needs Xcode, changes no sound, listens to no microphone, shows nothing on the screen and never opens your settings.
 
-`./coverage.sh` runs the same tests and measures them. The goal is **90% of the regions** (each side of a decision) in the code that decides; new files count from the start. What only passes orders to macOS, the windows and the USB transport are left out, because only the real thing can answer for them, and the script lists them with the reason. `./coverage.sh --missing` shows what no test goes through. GitHub runs it on every push and fails below the goal.
+`./coverage.sh` runs the same tests and measures them. The goal is **90% of the regions** (each side of a decision) of the whole app, with no file left out. What no test goes through is mostly what only the real thing can answer for: opening the device, creating a process tap, pressing a media key, reading the Keychain. `./coverage.sh --missing` lists it. GitHub runs it on every push and fails below the goal. Only `s100test` is not measured, because it is a test itself.
 
 The real sound, Discord, Spotify and device are still tested by hand. [docs/status.md](docs/status.md) lists what is done and what is left.
 

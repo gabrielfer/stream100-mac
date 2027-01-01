@@ -1,5 +1,5 @@
+import AppKit
 import CoreAudio
-import CoreGraphics
 import Foundation
 
 // Decisions kept apart from the sound and the device, so `swift test` can check them on any Mac.
@@ -77,6 +77,17 @@ extension AppVolume {
     func moved(to v: Double) -> AppVolume { AppVolume(volume: v, muted: muted && v <= volume) }
 }
 enum Screen { case on, dim, off }
+extension Hotkey {
+    /// The keys pressed in this event, written as macOS writes them in its menus.
+    init(_ e: NSEvent) {
+        let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
+        let names: [UInt16: String] = [36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 76: "⌤", 115: "↖", 116: "⇞", 117: "⌦", 119: "↘", 121: "⇟", 123: "←", 124: "→", 125: "↓", 126: "↑"]
+        let special = e.specialKey.map { (0xF704...0xF726).contains($0.rawValue) ? "F\($0.rawValue - 0xF703)" : nil } ?? nil
+        let key = names[e.keyCode] ?? special ?? e.charactersIgnoringModifiers?.uppercased() ?? "?"
+        let mods = (f.contains(.control) ? "⌃" : "") + (f.contains(.option) ? "⌥" : "") + (f.contains(.shift) ? "⇧" : "") + (f.contains(.command) ? "⌘" : "")
+        self.init(keyCode: e.keyCode, flags: UInt64(f.rawValue), label: mods + key)
+    }
+}
 extension Settings {
     /// What the device screen should be now. Locking the Mac only turns it off for those who asked for that.
     func screen(turnedOff: Bool, locked: Bool, idle: TimeInterval) -> Screen {

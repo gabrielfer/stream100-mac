@@ -1,9 +1,9 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var term: DispatchSourceSignal?, awake: NSObjectProtocol?
+    var controller: @MainActor () -> Controller = { .shared }, showWindow: @MainActor () -> Void = { MainWindow.show() }   // replaced in the tests
     func applicationDidFinishLaunching(_ n: Notification) {
         // Quitting from the terminal also saves and gives the apps their sound back.
         signal(SIGTERM, SIG_IGN)
@@ -18,11 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         MainActor.assumeIsolated {
             if sender.windows.contains(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }) { return true }
-            MainWindow.show(); return false
+            showWindow(); return false
         }
     }
-    func applicationWillTerminate(_ n: Notification) { MainActor.assumeIsolated { Controller.shared.shutdown() } }
-    func applicationDidBecomeActive(_ n: Notification) { MainActor.assumeIsolated { Controller.shared.audio.recheckPermission() } }
+    func applicationWillTerminate(_ n: Notification) { MainActor.assumeIsolated { controller().shutdown() } }
+    func applicationDidBecomeActive(_ n: Notification) { MainActor.assumeIsolated { controller().audio.recheckPermission() } }
 }
 
 /// SwiftUI only gives `openWindow` to its own views, so one of them keeps it for the rest of the app.
@@ -32,17 +32,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens a window from the menu bar, where the app may be out of the Dock and behind the others.
     static func bringForward(_ window: () -> Void) { NSApp.setActivationPolicy(.regular); window(); NSApp.activate() }
 
-    /// The app is in the Dock only while it has a window, even a minimized one. Without any, it lives in the menu bar.
+    /// Whether there is a window, even a minimized one. The menu bar icon is one too, but does not count.
+    static func inUse(_ windows: [NSWindow]) -> Bool { windows.contains { $0.canBecomeMain && $0.isVisible || $0.isMiniaturized } }
+    /// The app is in the Dock only while it has a window. Without any, it lives in the menu bar.
     static func followDock() {
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
             DispatchQueue.main.async {   // the window is still there while it closes
-                if !NSApp.isHidden, !NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible || $0.isMiniaturized }) { NSApp.setActivationPolicy(.accessory) }
+                if !NSApp.isHidden, !inUse(NSApp.windows) { NSApp.setActivationPolicy(.accessory) }
             }
         }
     }
 }
 /// The menu bar icon is the view that is always there, even when the app starts without a window.
-private struct BarIcon: View {
+struct BarIcon: View {
     @EnvironmentObject var c: Controller
     @Environment(\.openWindow) private var openWindow
     var body: some View {
@@ -51,10 +53,45 @@ private struct BarIcon: View {
     }
 }
 
+/// What the app was opened for: to be used or, from the terminal, for one of the checks by hand.
+enum Job: Equatable {
+    case app, hotkey, spotify, audio, route(String), callMode(Int), mute(String), measure(Int, series: Bool), discord(String)
+    init(_ a: [String]) {
+        let value = { (name: String) in argument(name, in: a) }
+        if a.contains("--test-hotkey") { self = .hotkey }
+        else if a.contains("--test-spotify") { self = .spotify }
+        else if a.contains("--test-audio") { self = .audio }
+        else if let id = value("--test-route") { self = .route(id) }
+        else if let n = value("--test-call-mode") { self = .callMode(Int(n) ?? 3) }
+        else if let n = value("--test-mute") { self = .mute(n) }
+        else if a.contains("--measure") { self = .measure(value("--measure").flatMap(Int.init) ?? 5, series: a.contains("--series")) }
+        else if let m = value("--test-discord") { self = .discord(m) }
+        else { self = .app }
+    }
+}
+
 @main
 enum Main {
-    static func main() { let a = CommandLine.arguments
-        if a.contains("--test-hotkey") { MainActor.assumeIsolated { AudioSelfTest.hotkey() } } else if a.contains("--test-spotify") { MainActor.assumeIsolated { AudioSelfTest.spotify() } } else if a.contains("--test-audio") { AudioSelfTest.run() } else if let id = argument("--test-route") { MainActor.assumeIsolated { AudioSelfTest.route(id) } } else if let n = argument("--test-call-mode") { AudioSelfTest.call(Int(n) ?? 3) } else if let n = argument("--test-mute") { MainActor.assumeIsolated { AudioSelfTest.mute(n) } } else if a.contains("--measure") { AudioSelfTest.meter() } else if let m = argument("--test-discord") { DiscordMute.selfTest(press: m == "press") } else { Stream100App.main() } }
+    @MainActor static func main() {
+        let job = Job(CommandLine.arguments)
+        if job == .app { return Stream100App.main() }
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let test = SelfTest(standards: Config.load().micStandards ?? [:])
+        switch job {
+        case .app: break
+        case .hotkey: SelfTest.hotkey()
+        case .spotify: test.spotify(SpotifyControl())
+        case .audio: test.audio()
+        case .route(let id): test.route(id)
+        case .callMode(let s): test.call(s)
+        case .mute(let name): test.mute(name)
+        case .measure(let s, let series): test.measure(s, series: series)
+        case .discord(let mode):
+            var done = false
+            Task { await DiscordMute().selfTest(mode) { await SystemActions.reopenDiscord().value }; done = true }
+            while !done { test.wait(0.1) }
+        }
+    }
 }
 struct Stream100App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -73,21 +110,21 @@ struct MenuContent: View {
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         Text(c.connected ? "Stream 100 connected" : "Stream 100 disconnected")
-        if let mic = c.audio.strayMic { Text("Discord is listening to \(mic)"); Button("Reopen Discord") { SystemActions.reopenDiscord() } }
+        if let mic = c.audio.strayMic { Text("Discord is listening to \(mic)"); Button("Reopen Discord") { c.desk.reopenDiscord() } }
         Divider()
         Picker("Profile", selection: Binding(get: { c.config.active }, set: { c.select(profile: $0) })) {
             ForEach(c.config.profiles) { Text($0.name).tag($0.id) }
         }
-        Button("Open Window…") { MainWindow.show() }
+        Button("Open Window…") { c.desk.showWindow() }
         Button("Settings…") { MainWindow.bringForward { openSettings() } }
         Divider()
-        Button("Quit") { NSApp.terminate(nil) }
+        Button("Quit") { c.desk.quit() }
     }
 }
 
 struct SettingsView: View {
     @EnvironmentObject var c: Controller
-    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var login = false
     @State private var loginError: String?
     @State private var password = ""
     var body: some View {
@@ -126,8 +163,8 @@ struct SettingsView: View {
                 }
                 Section("General") {
                     Toggle("Open at login", isOn: Binding(get: { login }, set: { on in
-                        do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister(); loginError = nil } catch { loginError = error.localizedDescription }
-                        login = SMAppService.mainApp.status == .enabled
+                        do { try c.desk.openAtLogin(on); loginError = nil } catch { loginError = error.localizedDescription }
+                        login = c.desk.opensAtLogin
                     }))
                     if let loginError { Text(loginError).font(.caption).foregroundStyle(.theme(Theme.danger)) }
                 }
@@ -137,14 +174,14 @@ struct SettingsView: View {
                     Toggle("Connect to OBS", isOn: $c.config.settings.obsEnabled)
                     TextField("Address", text: $c.config.settings.obsHost)
                     TextField("Port", value: $c.config.settings.obsPort, format: .number.grouping(.never))
-                    SecureField("Password", text: $password, prompt: Text(Secret.read().isEmpty ? "No password saved" : "Saved in Keychain"))
+                    SecureField("Password", text: $password, prompt: Text(c.desk.password.isEmpty ? "No password saved" : "Saved in Keychain"))
                     HStack {
                         StatusLabel(on: c.obs.connected, text: c.obs.connected ? "Connected" : c.obs.problem ?? "Disconnected")
                         Spacer()
-                        Button("Save and Reconnect") { if !password.isEmpty { Secret.write(password); password = "" }; c.reconnectOBS() }
+                        Button("Save and Reconnect") { if !password.isEmpty { c.desk.password = password; password = "" }; c.reconnectOBS() }
                     }
                 } footer: { Text("In OBS: Tools → WebSocket Server Settings → Enable.") }
             }.themedForm().tabItem { Label("OBS", systemImage: "record.circle") }
-        }.frame(width: 480, height: 470)
+        }.frame(width: 480, height: 470).onAppear { login = c.desk.opensAtLogin }
     }
 }

@@ -3,10 +3,9 @@ import Stream100Kit
 
 extension Controller {
     /// `--simulate "turn 1 5;press 2;button 4;wait 500;state x"`: injects events as if they came from the device.
-    func simulate(_ script: String) {
-        setvbuf(stdout, nil, _IOLBF, 0)
+    @discardableResult func simulate(_ script: String, after: Double = 3, say: @escaping (String) -> Void = { print($0) }) -> Task<Void, Never> {
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(after))
             for cmd in script.split(separator: ";") {
                 let w = cmd.split(separator: " ").map(String.init), n = (w.count > 1 ? Int(w[1]) ?? 1 : 1) - 1
                 switch w.first {
@@ -53,27 +52,25 @@ extension Controller {
                     }
                     if let img, let d = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) { try? d.write(to: Config.folder.appendingPathComponent("preview.png")) }
                 case "latency":
-                    guard let device = device as? Device else { break }
                     let l = device.takeLatency()
-                    print(String(format: "[%@] to the cable: average %.0f ms, worst %.0f ms over %d frames | longest queue %d | handling 1 count: average %.1f ms, worst %.1f ms | thread wait: worst %.0f ms",
+                    say(String(format: "[%@] to the cable: average %.0f ms, worst %.0f ms over %d frames | longest queue %d | handling 1 count: average %.1f ms, worst %.1f ms | thread wait: worst %.0f ms",
                                  w.dropFirst().joined(separator: " "), l.average, l.worst, Int(l.count), simQueue, simWork.reduce(0, +) / Double(max(simWork.count, 1)), simWork.max() ?? 0, simHop))
                     simWork = []; simQueue = 0; simHop = 0
                 case "mic":   // microphone peak every 100 ms, for n×100 ms
-                    print("  " + audio.micInfo); print("microphone: \(audio.micName) | used by \(audio.micUsers.sorted()) | permission \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% muted \(audio.micMuted) | discord muted \(discord.muted.map { "\($0)" } ?? "?")")
+                    say("  " + audio.micInfo); say("microphone: \(audio.micName) | used by \(audio.micUsers.sorted()) | permission \(audio.micAccess.rawValue) | volume \(Int((audio.micVolume * 100).rounded()))% muted \(audio.micMuted) | discord muted \(discord.muted.map { "\($0)" } ?? "?")")
                     var line: [String] = []
                     for _ in 0..<max(n + 1, 1) { micTop = 0; micShown = 0; try? await Task.sleep(for: .milliseconds(100)); line.append(String(format: "%.3f>%.0f%%%@", micTop, micShown * 100, meters.speaking ? "*" : "")) }
-                    print(String(format: "  noise %.4f  ", voice.noise) + line.joined(separator: " "))
-                case "routes": audio.routeInfo.forEach { print("    " + $0) }
+                    say(String(format: "  noise %.4f  ", voice.noise) + line.joined(separator: " "))
+                case "routes": audio.routeInfo.forEach { say("    " + $0) }
                 case "hide": discord.pretendHidden = w.count > 1 && w[1] == "yes"
-                case "discord": print("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(hold.mic != nil) | icon \(isActive(.muteDiscord))")
+                case "discord": say("  discord muted \(discord.muted.map { "\($0)" } ?? "?") visible \(discord.visible) | Mac mic muted \(audio.micMuted) | fallback \(hold.mic != nil) | icon \(isActive(.muteDiscord))")
                 case "state":
                     let k = (0..<4).map { i in let s = state(i); return "\(dialLabel(i))=\(Int((s.volume * 100).rounded()))%\(s.muted ? " muted" : "") level \(Int(max(peaks[i].0, peaks[i].1) * 100))" }.joined(separator: " | ")
-                    let st = (device as? Device)?.stats ?? .init()
-                    print("  text on screen: \(shownLabel)"); print("[\(w.dropFirst().joined(separator: " "))] page \(pageIndex + 1) | \(k) | active buttons \((0..<4).filter { isActive(page.buttons[$0].action) }.map { $0 + 1 }) | screen \(screen) usb \(connected) \(st)")
-                default: print("?", cmd)
+                    say("  text on screen: \(shownLabel)"); say("[\(w.dropFirst().joined(separator: " "))] page \(pageIndex + 1) | \(k) | active buttons \((0..<4).filter { isActive(page.buttons[$0].action) }.map { $0 + 1 }) | screen \(screen) usb \(connected) \(device.stats)")
+                default: say("? \(cmd)")
                 }
             }
-            print("done")
+            say("done")
         }
     }
 }

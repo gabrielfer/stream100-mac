@@ -257,4 +257,14 @@ import XCTest
         m.peak = 0.3; c.tick(); c.audio.setMic(muted: true); m.peak = 0.3; c.tick(); XCTAssertFalse(c.meters.speaking, "muted")
     }
     func testWatchesTheSound() { start(); c.start(); defer { c.shutdown() }; mac.output = Mac.headset; clock.pass(4); c.tick(); XCTAssertEqual(mac.routes.last?.output, "uid-11", "macOS sometimes does not tell") }
+
+    // MARK: diagnosis (`--simulate`)
+    func testSimulating() async throws {
+        var said: [String] = []; start([.playPause, .pushToTalk, .muteDiscord]); c.config.save(); c.start(); device.onConnection?(true); await eventually("connected") { c.connected }; c.audio.setMic(muted: true); device.latency = Latency(count: 4, average: 12, worst: 30)
+        await c.simulate("turn 1 60;press 3;button 1;hold 2;wait 1;discord;release 2;spin 1 6 6;latency now;mic 1;routes;hide yes;state here;preview;what", after: 0) { said.append($0) }.value; c.shutdown()
+        XCTAssertEqual(c.audio.systemVolume, 0.62, accuracy: 1e-9); XCTAssertTrue(c.state(2).muted); XCTAssertEqual(desk.orders, ["playPause"]); XCTAssertTrue(c.discord.pretendHidden)
+        XCTAssertTrue(said.contains { $0.contains("discord muted") && $0.contains("Mac mic muted false") }, "while the button is held"); XCTAssertTrue(c.audio.micMuted, "after it is released")
+        XCTAssertTrue(said.contains { $0.hasPrefix("[now] to the cable: average 12 ms, worst 30 ms over 4 frames") }); XCTAssertTrue(said.contains { $0.hasPrefix("microphone: Desk mic") }); XCTAssertTrue(said.contains { $0.contains("music playing true") }); XCTAssertTrue(said.contains { $0.hasPrefix("[here] page 1") && $0.contains("System=62%") && $0.contains("Music=100% muted") })
+        XCTAssertEqual(said.suffix(2), ["? what", "done"]); let img = try XCTUnwrap(NSImage(contentsOf: Config.folder.appendingPathComponent("preview.png"))); XCTAssertEqual(img.representations.first?.pixelsWide, 480)
+    }
 }

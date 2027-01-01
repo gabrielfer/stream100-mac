@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreAudio
+import UniformTypeIdentifiers
 import XCTest
 @testable import Stream100App
 @testable import Stream100Kit
@@ -62,8 +63,8 @@ final class FakeSound: SoundHardware, @unchecked Sendable {
     var output = speakers, input = desk
     var running: [AudioObjectID: Running] = [:], programs: [pid_t: Program] = [:], owners: [pid_t: pid_t] = [:]
     var canRecordApps = true, micAccess = AVAuthorizationStatus.authorized, askedForMic = 0
-    var routes: [FakeRoute] = [], meters: [FakeMeter] = [], refusesRoutes = false, prepare: (FakeRoute) -> Void = { _ in }
-    private var notices: [Int: (AudioObjectID, AudioObjectPropertySelector, AudioObjectPropertyScope, () -> Void)] = [:], count = 0
+    var routes: [FakeRoute] = [], meters: [FakeMeter] = [], refusesRoutes = false, refusesMicrophone = false, answers = true, prepare: (FakeRoute) -> Void = { _ in }
+    private(set) var notices: [Int: (AudioObjectID, AudioObjectPropertySelector, AudioObjectPropertyScope, () -> Void)] = [:], count = 0
 
     /// An app with one process. Objects are numbered 100, 101...
     @discardableResult func launch(_ id: String, _ name: String? = nil, plays: Bool = true, records: [AudioObjectID] = [], regular: Bool = true, helperOf owner: pid_t? = nil) -> AudioObjectID {
@@ -77,6 +78,7 @@ final class FakeSound: SoundHardware, @unchecked Sendable {
     func turn(_ d: AudioObjectID, to v: Float) { gear[d]!.volume = v; tell(d, kAudioHardwareServiceDeviceProperty_VirtualMainVolume) }
 
     private func value(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> Any? {
+        guard answers else { return nil }
         switch s {
         case kAudioHardwarePropertyDefaultOutputDevice: return output
         case kAudioHardwarePropertyDefaultInputDevice: return input
@@ -99,14 +101,15 @@ final class FakeSound: SoundHardware, @unchecked Sendable {
     func get<T: BitwiseCopyable>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ initial: T) -> T? { value(id, s) as? T }
     func set<T: BitwiseCopyable>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ v: T) -> Bool {
         switch s {
-        case kAudioHardwarePropertyDefaultInputDevice: input = v as! AudioObjectID; return true
+        case kAudioHardwarePropertyDefaultInputDevice: guard !refusesMicrophone else { return false }; input = v as! AudioObjectID; return true
         case kAudioHardwareServiceDeviceProperty_VirtualMainVolume: guard gear[id]?.volume != nil else { return false }; gear[id]!.volume = (v as! Float); return true
         case kAudioDevicePropertyMute: guard gear[id]?.mute != nil else { return false }; gear[id]!.mute = (v as! UInt32); return true
         default: XCTFail("nothing else should be changed on the Mac"); return false
         }
     }
     func list(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> [AudioObjectID] {
-        switch s {
+        guard answers else { return [] }
+        return switch s {
         case kAudioHardwarePropertyProcessObjectList: running.keys.sorted()
         case kAudioHardwarePropertyDevices: gear.keys.sorted()
         case kAudioDevicePropertyStreams: gear[id]?.input == true ? [1] : []
@@ -114,7 +117,7 @@ final class FakeSound: SoundHardware, @unchecked Sendable {
         default: []
         }
     }
-    func string(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String? { gear[id].map { s == kAudioDevicePropertyDeviceUID ? "uid-\(id)" : $0.name } }
+    func string(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String? { !answers ? nil : gear[id].map { s == kAudioDevicePropertyDeviceUID ? "uid-\(id)" : $0.name } }
     func listen(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ f: @escaping () -> Void) -> () -> Void {
         count += 1; let n = count; notices[n] = (id, s, scope, f)
         return { [weak self] in self?.notices[n] = nil }
@@ -139,6 +142,8 @@ final class FakeSurface: Surface {
     func send(_ ops: [UInt8], since: UInt64) { sent.append(ops) }
     func requestSlot() { asked += 1 }
     func clearQueue() {}
+    var stats = Stats(), latency = Latency()
+    func takeLatency() -> Latency { defer { latency = Latency() }; return latency }
 }
 
 /// Everything else on the Mac: writes down the orders instead of carrying them out.
@@ -151,6 +156,14 @@ final class FakeSurface: Surface {
     func open(link: String) { orders.append("browse \(link)") }
     func followForeground(_ f: @escaping @MainActor (AppRef) -> Void) { front = f }
     func followLock(_ f: @escaping @MainActor (Bool) -> Void) { lock = f }
+    var canType = false, hasSpotify = true, opensAtLogin = false, password = "", picks: [URL] = [], refusal: Error?
+    func openAtLogin(_ on: Bool) throws { if let refusal { throw refusal }; opensAtLogin = on }
+    func choose(_ types: [UTType], in folder: URL?) -> URL? { orders.append("choose \(types.map(\.identifier).joined(separator: " "))"); return picks.isEmpty ? nil : picks.removeFirst() }
+    func open(_ p: Privacy) { orders.append("settings \(p)") }
+    func reopenDiscord() { orders.append("reopen Discord") }
+    func beep() { orders.append("beep") }
+    func showWindow() { orders.append("show the window") }
+    func quit() { orders.append("quit") }
 }
 
 /// A Discord window: a tree whose items are told apart by a made-up process number, which is never contacted.
@@ -211,4 +224,32 @@ final class FakeSpotify: SpotifyApp, @unchecked Sendable {
         return nil
     }
     func follow(played: @escaping @MainActor (Bool) -> Void, quit: @escaping @MainActor () -> Void) { self.played = played; self.quit = quit }
+}
+
+/// Core Audio seen from a route: writes down the orders and hands out made-up numbers. Nothing is captured or played.
+final class FakeAudio: AudioOrders, @unchecked Sendable {
+    @Shared private(set) var log: [String] = []
+    @Shared private(set) var block: AudioDeviceIOBlock?
+    private(set) var taps: [CATapDescription] = [], aggregates: [[String: Any]] = []
+    var fails = "", status = noErr
+    private func note(_ s: String) -> Bool { log.append(s); return s != fails }
+    func tap(_ d: CATapDescription) -> AudioObjectID? { taps.append(d); return note("tap") ? 50 : nil }
+    func aggregate(_ d: [String: Any]) -> AudioObjectID? { aggregates.append(d); return note("aggregate") ? 60 : nil }
+    func work(on device: AudioObjectID, _ f: @escaping AudioDeviceIOBlock) -> AudioDeviceIOProcID? { guard note("work on \(device)") else { return nil }; block = f; return { _, _, _, _, _, _, _ in noErr } }
+    func start(_ device: AudioObjectID, _ p: AudioDeviceIOProcID) -> OSStatus { _ = note("start \(device)"); return status }
+    func stop(_ device: AudioObjectID, _ p: AudioDeviceIOProcID) { _ = note("stop \(device)") }
+    func remove(_ p: AudioDeviceIOProcID, from device: AudioObjectID) { block = nil; _ = note("remove work on \(device)") }
+    func remove(aggregate: AudioObjectID) { _ = note("remove aggregate \(aggregate)") }
+    func remove(tap: AudioObjectID) { _ = note("remove tap \(tap)") }
+
+    /// A block of sound, left and right in turns, as macOS delivers it. Returns what was played.
+    @discardableResult func deliver(_ sound: [Float]) -> [Float] {
+        var heard = sound, played = [Float](repeating: 9, count: sound.count), t = AudioTimeStamp()
+        let size = UInt32(sound.count * 4)
+        heard.withUnsafeMutableBytes { h in played.withUnsafeMutableBytes { p in
+            var a = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: size, mData: h.baseAddress)), b = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: size, mData: p.baseAddress))
+            block?(&t, &a, &t, &b, &t)
+        } }
+        return played
+    }
 }

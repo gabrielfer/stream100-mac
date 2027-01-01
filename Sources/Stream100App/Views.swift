@@ -64,7 +64,7 @@ struct ContentView: View {
             Text("To control the volume of each app, macOS needs to allow system audio recording. The sound is not recorded.").font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Allow") { c.audio.requestPermission() }.buttonStyle(.borderedProminent).tint(.theme(Theme.accent))
-            Button("System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
+            Button("System Settings") { c.desk.open(.recording) }
         }.padding(12).background(.theme(Theme.card), in: RoundedRectangle(cornerRadius: 10))
     }
     private func strayMicBanner(_ mic: String) -> some View {
@@ -72,7 +72,7 @@ struct ContentView: View {
             Image(systemName: "exclamationmark.triangle.fill")
             Text("Discord is listening to \(mic), not to \(c.audio.micName). If Discord’s menu shows the right microphone, it is stuck and only reopening it helps.").font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Reopen Discord") { SystemActions.reopenDiscord() }.buttonStyle(.borderedProminent).tint(.theme(Theme.accent)).help("If you are in a call, you leave it and have to join again.")
+            Button("Reopen Discord") { c.desk.reopenDiscord() }.buttonStyle(.borderedProminent).tint(.theme(Theme.accent)).help("If you are in a call, you leave it and have to join again.")
             Button("Don’t Warn") { c.config.settings.warnDiscordMic = false }.help("You can turn the warning back on in Settings.")
         }.padding(12).background(.theme(Theme.card), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -120,13 +120,13 @@ struct ContentView: View {
     }
     /// Click or Return in the palette.
     private func use(_ item: PaletteItem) {
-        if let s = item.place(selected: slot, on: c.page) { assign(item, s) } else { NSSound.beep() }
+        if let s = item.place(selected: slot, on: c.page) { assign(item, s) } else { c.desk.beep() }
     }
     private func assign(_ item: PaletteItem, _ s: Slot) {
         switch (item, s) {
         case (.dial(let t), .dial(let i)): c.editPage { $0.dials[i].target = t; $0.dials[i].label = ""; $0.dials[i].iconPath = nil }; slot = s
         case (.button(let a), .button(let i)): c.editPage { $0.buttons[i] = PadButton(action: a) }; slot = s
-        default: NSSound.beep()
+        default: c.desk.beep()
         }
     }
 }
@@ -266,7 +266,7 @@ struct Inspector: View {
                     .help("100% is the microphone’s standard volume, with no boost. To change it, adjust the microphone in System Settings > Sound > Input and click here.")
                 if c.audio.micAccess == .denied || c.audio.micAccess == .restricted {
                     Text("To make the bar rise when you speak, allow Stream 100 to use the microphone in System Settings.").font(.caption).foregroundStyle(.theme(Theme.soft))
-                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!) }
+                    Button("Open Settings") { c.desk.open(.microphone) }
                 } else {
                     Text(!c.audio.micActive ? "This is the Mac’s main microphone. The bar moves while an app is using a microphone." : "This is the Mac’s main microphone. When you speak, the bar rises and the icon turns green.").font(.caption).foregroundStyle(.theme(Theme.soft))
                     if c.audio.micBluetooth { Text("This is a Bluetooth microphone. While any app listens to it, the headset switches to call mode and everything sounds worse. To avoid that, turn on “Never use a Bluetooth microphone” in Settings, or choose another one in System Settings > Sound > Input.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
@@ -301,9 +301,8 @@ struct Inspector: View {
             Divider()
             Button("Choose from Applications…") {
                 pick([.application], URL(fileURLWithPath: "/Applications")) { u in
-                    guard let id = Bundle(url: u)?.bundleIdentifier, !chosen.contains(where: { $0.bundleID == id }) else { return }
-                    let n = FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")
-                    c.editPage { $0.dials[i].target = .apps(chosen + [AppRef(bundleID: id, name: n)]) }
+                    guard let a = AppRef(at: u), !chosen.contains(where: { $0.bundleID == a.bundleID }) else { return }
+                    c.editPage { $0.dials[i].target = .apps(chosen + [a]) }
                 }
             }
         }
@@ -318,8 +317,8 @@ struct Inspector: View {
                 Divider()
                 Button("Choose from Applications…") {
                     pick([.application], URL(fileURLWithPath: "/Applications")) { u in
-                        guard let id = Bundle(url: u)?.bundleIdentifier, id != other?.bundleID else { return }
-                        set(AppRef(bundleID: id, name: FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "")))
+                        guard let a = AppRef(at: u), a.bundleID != other?.bundleID else { return }
+                        set(a)
                     }
                 }
             }.accessibilityLabel("\(title): \(chosen?.name ?? "Choose…")")
@@ -334,16 +333,16 @@ struct Inspector: View {
             case .muteDial(let n): channel(n) { set(.muteDial($0)) }
             case .solo(let n): channel(n) { set(.solo($0)) }; Text("Silences the other controlled apps until you press it again.").font(.caption).foregroundStyle(.theme(Theme.soft))
             case .muteDiscord:
-                if DiscordMute.allowed { Text("Presses Discord’s own mute button, even in the background.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
+                if c.discord.allowed { Text("Presses Discord’s own mute button, even in the background.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
                 else {
                     Text("Without the Accessibility permission, the button mutes the microphone for the whole Mac.").font(.caption).foregroundStyle(.theme(Theme.soft))
-                    Button("Allow in Accessibility…") { SystemActions.askToType() }
+                    Button("Allow in Accessibility…") { c.desk.askToType() }
                 }
             case .goToPage(let id): Picker("Page", selection: Binding(get: { id }, set: { set(.goToPage($0)) })) { Text("Choose…").tag(UUID?.none); ForEach(c.profile.pages) { Text($0.name).tag(Optional($0.id)) } }
             case .switchProfile(let id): Picker("Profile", selection: Binding(get: { id }, set: { set(.switchProfile($0)) })) { Text("Choose…").tag(UUID?.none); ForEach(c.config.profiles) { Text($0.name).tag(Optional($0.id)) } }
             case .hotkey(let h):
                 HotkeyField(hotkey: h) { set(.hotkey($0)) }
-                if !SystemActions.canType { Button("Allow in Accessibility…") { SystemActions.askToType() } }
+                if !c.desk.canType { Button("Allow in Accessibility…") { c.desk.askToType() } }
             case .launch(let p): file("Open", p.isEmpty ? nil : p, types: [.item, .application], from: URL(fileURLWithPath: "/Applications")) { set(.launch($0 ?? "")) }
             case .url(let u): TextField("Address", text: Binding(get: { u }, set: { set(.url($0)) }), prompt: Text("https://…"))
             case .spotify(let a):
@@ -351,10 +350,10 @@ struct Inspector: View {
                     TextField("Link", text: Binding(get: { link }, set: { set(.spotify(.play($0))) }), prompt: Text("https://open.spotify.com/playlist/…"))
                     Text("In Spotify, use Share > Copy link.").font(.caption).foregroundStyle(.theme(link.isEmpty || SpotifyControl.uri(link) != nil ? Theme.soft : Theme.danger))
                 }
-                if !SpotifyControl.installed { Text("The Spotify app is not installed on this Mac.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
+                if !c.desk.hasSpotify { Text("The Spotify app is not installed on this Mac.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
                 else if c.spotify.denied {
                     Text("macOS is not letting Stream 100 control Spotify.").font(.caption).foregroundStyle(.theme(Theme.soft))
-                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!) }
+                    Button("Open Settings") { c.desk.open(.automation) }
                 } else { Text("Works in the background with the Spotify app on this Mac. macOS asks for permission the first time.").font(.caption).foregroundStyle(.theme(Theme.soft)) }
             case .obs(.scene(let s)): Picker("Scene", selection: Binding(get: { s }, set: { set(.obs(.scene($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.scenes, s), id: \.self) { Text($0).tag($0) } }; obsHint
             case .obs(.toggleMute(let s)): Picker("Source", selection: Binding(get: { s }, set: { set(.obs(.toggleMute($0))) })) { Text("Choose…").tag(""); ForEach(options(c.obs.inputs, s), id: \.self) { Text($0).tag($0) } }; obsHint
@@ -382,10 +381,7 @@ struct Inspector: View {
             }
         }
     }
-    private func pick(_ types: [UTType], _ from: URL?, _ done: (URL) -> Void) {
-        let p = NSOpenPanel(); p.allowedContentTypes = types; p.directoryURL = from
-        if p.runModal() == .OK, let u = p.url { done(u) }
-    }
+    private func pick(_ types: [UTType], _ from: URL?, _ done: (URL) -> Void) { if let u = c.desk.choose(types, in: from) { done(u) } }
 }
 
 /// Records the next key combination pressed.
@@ -397,12 +393,7 @@ struct HotkeyField: View {
     }
     private func record() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
-            let names: [UInt16: String] = [36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 123: "←", 124: "→", 125: "↓", 126: "↑"]
-            let special = e.specialKey.map { (0xF704...0xF726).contains($0.rawValue) ? "F\($0.rawValue - 0xF703)" : nil } ?? nil
-            let key = names[e.keyCode] ?? special ?? e.charactersIgnoringModifiers?.uppercased() ?? "?"
-            let mods = (f.contains(.control) ? "⌃" : "") + (f.contains(.option) ? "⌥" : "") + (f.contains(.shift) ? "⇧" : "") + (f.contains(.command) ? "⌘" : "")
-            set(Hotkey(keyCode: e.keyCode, flags: UInt64(f.rawValue), label: mods + key)); stop()
+            set(Hotkey(e)); stop()
             return nil
         }
     }

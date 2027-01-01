@@ -102,6 +102,21 @@ final class DiscordMute {
         return nil
     }
     struct Node { var role = "", subrole = "", label = "", classes: [String] = [], children: [AXUIElement] = [] }
+    /// What macOS answers about an item: role, subrole, description, title, classes and children. What is missing comes as an error in its place.
+    static func node(_ v: [Any]) -> Node {
+        guard v.count == 6 else { return Node() }
+        let label = [v[2] as? String, v[3] as? String].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        return Node(role: v[0] as? String ?? "", subrole: v[1] as? String ?? "", label: label, classes: v[4] as? [String] ?? [], children: v[5] as? [AXUIElement] ?? [])
+    }
+    /// The value of a switch, which comes as a number or as text.
+    static func on(_ v: Any?) -> Bool? { (v as? NSNumber)?.boolValue ?? (v as? String).map { $0 == "1" } }
+    /// Discord restarts itself while opening and macOS sometimes reports pid -1; in that case, look it up by the folder of its program.
+    static func process(reported: pid_t, current: pid_t, folder: String?, path: (pid_t) -> String, all: () -> [pid_t]) -> pid_t? {
+        if reported > 0 { return reported }
+        guard let folder else { return nil }
+        if current > 0, path(current).hasPrefix(folder) { return current }
+        return all().first { $0 > 0 && path($0).hasPrefix(folder) }
+    }
     /// Breadth-first down to the user panel (class "panels…"); inside it, the last two switches are mute and deafen.
     func search(_ root: AXUIElement) -> AXUIElement? {
         var queue = [root], i = 0
@@ -124,5 +139,42 @@ final class DiscordMute {
         }
         if argument("--simulate") != nil || argument("--test-discord") != nil { print("  Discord panel not found in \(i) nodes") }
         return nil
+    }
+}
+
+/// Quits an app and opens it again. macOS often reports Discord with pid -1, so its process is looked up and followed directly.
+@MainActor struct Reopening {
+    var pid: () -> pid_t?, quit: (pid_t) -> Void, alive: (pid_t) -> Bool, open: () async -> Void
+    var wait: (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    func run() async -> Bool {
+        guard let old = pid() else { return false }
+        quit(old)
+        for _ in 0..<60 where alive(old) { await wait(0.25) }
+        guard !alive(old) else { return false }
+        for _ in 0..<8 {   // right after quitting, macOS may still refuse to open it
+            await wait(1); await open(); await wait(1)
+            if let new = pid(), new != old { return true }
+        }
+        return false
+    }
+}
+
+extension DiscordMute {
+    /// `--test-discord read|press|shortcut|reopen`: finds the button; "press" and "shortcut" mute and unmute right after.
+    @MainActor func selfTest(_ mode: String, reopen: () async -> Bool, say: (String) -> Void = { print($0) }) async {
+        let start = Date(), seconds = { String(format: "%.2f s", Date().timeIntervalSince(start)) }, text = { (on: Bool?) in on.map { "\($0)" } ?? "?" }
+        guard allowed else { return say("no Accessibility permission") }
+        guard let b = locate(force: true) else { return say("button not found") }
+        say("found in \(seconds()), muted: \(text(window.isOn(b)))")
+        switch mode {
+        case "reopen": let ok = await reopen(); say("reopened \(ok) after \(seconds())")
+        case "shortcut": for _ in 0..<2 { let was = window.isOn(b); window.sendShortcut(to: pid); window.pause(0.7); say("shortcut: before \(text(was)), after \(text(window.isOn(b)))") }
+        case "press":
+            for _ in 0..<2 {
+                window.press(b); window.pause(0.6)
+                say("muted now: \(text(window.isOn(b))) | label: \(window.node(b).label) | a new search finds the same button: \(search(window.root(pid)).map { CFEqual($0, b) } ?? false)")
+            }
+        default: break
+        }
     }
 }

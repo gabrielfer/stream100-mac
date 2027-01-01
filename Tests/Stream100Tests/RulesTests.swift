@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import XCTest
 @testable import Stream100App
@@ -184,5 +185,19 @@ final class ScreenTests: XCTestCase {
         var s = Settings(); s.dimAfterMinutes = 0
         XCTAssertEqual(s.screen(turnedOff: true, locked: false, idle: 0), .off)
         XCTAssertEqual(s.screen(turnedOff: false, locked: false, idle: 99_999), .on)
+    }
+}
+
+final class HotkeyTests: XCTestCase {
+    private func label(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) -> String {
+        Hotkey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!).label
+    }
+    private func special(_ c: Int) -> String { String(UnicodeScalar(c)!) }
+    func testWrittenAsInTheMenus() {
+        XCTAssertEqual(label(40, "k", .command), "⌘K"); XCTAssertEqual(label(40, "k", [.control, .option, .shift, .command, .capsLock]), "⌃⌥⇧⌘K"); XCTAssertEqual(label(49, " ", .option), "⌥Space"); XCTAssertEqual(label(36, "\r"), "↩")
+        XCTAssertEqual(label(96, special(NSF5FunctionKey)), "F5"); XCTAssertEqual(label(80, special(NSF19FunctionKey), .shift), "⇧F19"); XCTAssertEqual(label(123, special(NSLeftArrowFunctionKey), [.command, .function]), "⌘←")
+    }
+    func testEveryKeyCanBeRead() {
+        for (code, c, name) in [(115, NSHomeFunctionKey, "↖"), (119, NSEndFunctionKey, "↘"), (116, NSPageUpFunctionKey, "⇞"), (121, NSPageDownFunctionKey, "⇟"), (117, NSDeleteFunctionKey, "⌦")] as [(UInt16, Int, String)] { XCTAssertEqual(label(code, special(c)), name) }
     }
 }

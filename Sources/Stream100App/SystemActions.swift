@@ -1,5 +1,7 @@
 import AppKit
 import Security
+import ServiceManagement
+import UniformTypeIdentifiers
 
 // The part that only passes orders to macOS. When to give them is decided in Controller.swift, where the tests can check it.
 
@@ -25,21 +27,12 @@ enum SystemActions {
             e?.flags = CGEventFlags(rawValue: h.flags).union(implied(h.keyCode)); e?.post(tap: .cghidEventTap)
         }
     }
-    /// Quits Discord and opens it again. macOS often reports it with pid -1, so its process is looked up and followed directly.
     @discardableResult @MainActor static func reopenDiscord() -> Task<Bool, Never> {
-        Task { @MainActor in
-            guard let pid = DiscordMute.findPID(current: 0), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DiscordMute.bundleID) else { return false }
-            kill(pid, SIGTERM)   // the normal way to ask it to quit
-            for _ in 0..<60 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(250)) }
-            guard kill(pid, 0) != 0 else { return false }
-            let c = NSWorkspace.OpenConfiguration(); c.activates = false
-            for _ in 0..<8 {   // right after quitting, macOS may still refuse to open it
-                try? await Task.sleep(for: .seconds(1))
-                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: c)
-                try? await Task.sleep(for: .seconds(1))
-                if let new = DiscordMute.findPID(current: 0), new != pid { return true }
-            }
-            return false
+        let c = NSWorkspace.OpenConfiguration(); c.activates = false
+        return Task { @MainActor in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DiscordMute.bundleID) else { return false }
+            return await Reopening(pid: { DiscordMute.findPID(current: 0) }, quit: { kill($0, SIGTERM) }, alive: { kill($0, 0) == 0 },   // the normal way to ask it to quit
+                                   open: { _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: c) }).run()
         }
     }
     static func open(path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
@@ -47,7 +40,8 @@ enum SystemActions {
 }
 
 @MainActor final class RealDesk: Desk {
-    nonisolated init() {}
+    private let apps: NotificationCenter, mac: NotificationCenter   // replaced in the tests
+    nonisolated init(apps: NotificationCenter = NSWorkspace.shared.notificationCenter, mac: NotificationCenter = DistributedNotificationCenter.default()) { self.apps = apps; self.mac = mac }
     func media(_ m: SystemActions.Media) { SystemActions.media(m) }
     func press(_ h: Hotkey) { SystemActions.press(h) }
     func askToType() { SystemActions.askToType() }
@@ -60,16 +54,30 @@ enum SystemActions {
             f(AppRef(bundleID: id, name: app.localizedName ?? id))
         }
         note(NSWorkspace.shared.frontmostApplication)
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
+        apps.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { note(app) }
         }
     }
     func followLock(_ f: @escaping @MainActor (Bool) -> Void) {
         for (n, v) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
-            DistributedNotificationCenter.default().addObserver(forName: .init(n), object: nil, queue: .main) { _ in MainActor.assumeIsolated { f(v) } }
+            mac.addObserver(forName: .init(n), object: nil, queue: .main) { _ in MainActor.assumeIsolated { f(v) } }
         }
     }
+    var canType: Bool { SystemActions.canType }
+    var hasSpotify: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: SpotifyControl.bundleID) != nil }
+    var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+    func openAtLogin(_ on: Bool) throws { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
+    var password: String { get { Secret.read() } set { Secret.write(newValue) } }
+    func choose(_ types: [UTType], in folder: URL?) -> URL? {
+        let p = NSOpenPanel(); p.allowedContentTypes = types; p.directoryURL = folder
+        return p.runModal() == .OK ? p.url : nil
+    }
+    func open(_ p: Privacy) { NSWorkspace.shared.open(p.page) }
+    func reopenDiscord() { SystemActions.reopenDiscord() }
+    func beep() { NSSound.beep() }
+    func showWindow() { MainWindow.show() }
+    func quit() { NSApp.terminate(nil) }
 }
 
 /// The OBS password, kept in the macOS Keychain and never in the settings file.

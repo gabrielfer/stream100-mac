@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Stream100Kit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Sound levels, kept apart from the Controller so the whole window is not redrawn 20×/s.
 @MainActor final class Meters: ObservableObject { @Published fileprivate(set) var levels = [Double](repeating: 0, count: 4); @Published fileprivate(set) var speaking = false }
@@ -13,6 +14,8 @@ protocol Surface: AnyObject {
     var onRepaint: (() -> Void)? { get set }
     var onSlot: (() -> Void)? { get set }
     var pending: Int { get }
+    var stats: Stats { get }
+    func takeLatency() -> Latency
     func start()
     func stop()
     func send(_ ops: [UInt8], since: UInt64)
@@ -37,6 +40,25 @@ extension Surface {
     /// Calls back with the app in front, now and at every change. Stream 100 itself does not count.
     func followForeground(_ f: @escaping @MainActor (AppRef) -> Void)
     func followLock(_ f: @escaping @MainActor (Bool) -> Void)
+    // What the windows ask.
+    var canType: Bool { get }
+    var hasSpotify: Bool { get }
+    var opensAtLogin: Bool { get }
+    func openAtLogin(_ on: Bool) throws
+    /// The OBS password.
+    var password: String { get set }
+    /// Lets the user pick a file, or nil when they give up.
+    func choose(_ types: [UTType], in folder: URL?) -> URL?
+    func open(_ p: Privacy)
+    func reopenDiscord()
+    func beep()
+    func showWindow()
+    func quit()
+}
+/// The pages of System Settings where macOS keeps each permission.
+enum Privacy: String {
+    case recording = "Privacy_ScreenCapture", microphone = "Privacy_Microphone", automation = "Privacy_Automation"
+    var page: URL { URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue)! }
 }
 
 /// Connects everything: device, settings, audio, OBS and screen.
@@ -50,7 +72,8 @@ final class Controller: ObservableObject {
     @Published private(set) var foreground: AppRef?
     @Published private(set) var soloDial: Int?
     let audio: AudioEngine, obs: OBSClient, discord: DiscordMute, spotify: SpotifyControl
-    private let desk: Desk, clock: () -> Date
+    let desk: Desk
+    private let clock: () -> Date
     private var time: Date { clock() }
     /// Saved at once: the mute outlives the app, so forgetting it would leave the user muted.
     let hold: MicHold
@@ -123,7 +146,7 @@ final class Controller: ObservableObject {
         device.start()
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         applySettings(); syncAudio()
-        if let script = argument("--simulate") { simulate(script) }
+        if let script = argument("--simulate") { setvbuf(stdout, nil, _IOLBF, 0); simulate(script) }
     }
 
     func shutdown() { meter?.invalidate(); saveNow(); audio.shutdown(); device.stop() }

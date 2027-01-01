@@ -14,8 +14,12 @@ typedef void (*s100_state_cb)(void *ctx, int state);
 
 typedef struct { uint64_t sent, completed, failed, gaps, late; int32_t last_error; } s100_stats_t;
 
-// Starts its own thread. The callbacks run on that thread.
-s100_t *s100_start(s100_input_cb input, s100_state_cb state, void *ctx);
+// Opens one of the two USB interfaces, or returns NULL. The tests answer with a device that exists only there.
+struct IOUSBInterfaceStruct300;
+typedef struct IOUSBInterfaceStruct300 **(*s100_open_cb)(int number);
+
+// Starts its own thread. The callbacks run on that thread. `open`: NULL for the real device.
+s100_t *s100_start(s100_open_cb open, s100_input_cb input, s100_state_cb state, void *ctx);
 // Queues a message of screen commands (the 0x00 terminator is added here).
 // `since` (CLOCK_UPTIME_RAW, ns) is when the event behind this frame happened, to measure the delay; 0 = do not measure.
 bool s100_send(s100_t *d, const uint8_t *ops, uint32_t length, uint64_t since);
@@ -23,7 +27,6 @@ bool s100_send(s100_t *d, const uint8_t *ops, uint32_t length, uint64_t since);
 void s100_want(s100_t *d);
 uint32_t s100_pending(s100_t *d);
 void s100_clear(s100_t *d);
-void s100_set_slot_ms(s100_t *d, uint32_t ms);
 s100_stats_t s100_stats(s100_t *d);
 void s100_stop(s100_t *d);
 // Delay between the event and the frame leaving on the cable, in ms, since the last call (which resets the count).

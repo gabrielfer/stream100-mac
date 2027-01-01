@@ -7,6 +7,9 @@ public enum ControlEvent: Equatable, Sendable {
     case button(Int, down: Bool)
 }
 
+public typealias Latency = s100_latency_t
+public typealias Stats = s100_stats_t
+
 /// Connection to the device. The callbacks run on the USB thread.
 public final class Device: @unchecked Sendable {
     public var onEvent: ((ControlEvent) -> Void)?
@@ -18,11 +21,14 @@ public final class Device: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var previous: [UInt8]?
 
-    public init() {}
+    private let open: s100_open_cb?
+    public init() { open = nil }
+    /// For the tests: a device that is not on the USB.
+    init(open: @escaping s100_open_cb) { self.open = open }
     public func start() {
         guard handle == nil else { return }
         let me = Unmanaged.passUnretained(self).toOpaque()
-        handle = s100_start({ ctx, report, n in
+        handle = s100_start(open, { ctx, report, n in
             Unmanaged<Device>.fromOpaque(ctx!).takeUnretainedValue().decode(Array(UnsafeBufferPointer(start: report, count: Int(n))))
         }, { ctx, state in
             let d = Unmanaged<Device>.fromOpaque(ctx!).takeUnretainedValue()
@@ -38,8 +44,8 @@ public final class Device: @unchecked Sendable {
     public func requestSlot() { if let handle { s100_want(handle) } }
     public func clearQueue() { if let handle { s100_clear(handle) } }
     public var pending: Int { handle.map { Int(s100_pending($0)) } ?? 0 }
-    public func takeLatency() -> s100_latency_t { handle.map { s100_take_latency($0) } ?? s100_latency_t() }
-    public var stats: s100_stats_t { handle.map { s100_stats($0) } ?? s100_stats_t() }
+    public func takeLatency() -> Latency { handle.map { s100_take_latency($0) } ?? Latency() }
+    public var stats: Stats { handle.map { s100_stats($0) } ?? Stats() }
 
     func decode(_ r: [UInt8]) {
         defer { previous = r }
